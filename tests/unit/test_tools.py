@@ -8,8 +8,15 @@ from dynamic_agents.tools.registry import ToolRegistry
 
 def test_calculator_is_bounded() -> None:
     assert CalculatorTool().execute({"expression": "2 + 3 * 4"})["value"] == 14
+    assert CalculatorTool().execute({"expression": "(1200 - 800) / 1200"})["value"] == pytest.approx(1 / 3)
     with pytest.raises(ValueError):
         CalculatorTool().execute({"expression": "__import__('os').getcwd()"})
+    with pytest.raises(ValueError):
+        CalculatorTool().execute({"expression": "9**8**8"})
+    with pytest.raises(ValueError):
+        CalculatorTool().execute({"expression": "1e309"})
+    with pytest.raises(ValueError):
+        CalculatorTool().execute({"expression": "-" * 20 + "1"})
 
 
 def test_registry_enforces_scoped_permissions(tmp_path) -> None:

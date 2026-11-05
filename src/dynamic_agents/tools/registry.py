@@ -18,6 +18,11 @@ class ToolRegistry:
     def register(self, tool: Tool) -> None:
         self._tools[tool.tool_id] = tool
 
+    @property
+    def tool_ids(self) -> frozenset[str]:
+        """Return the IDs registered for planner and policy validation."""
+        return frozenset(self._tools)
+
     def get(self, tool_id: str) -> Tool:
         try:
             return self._tools[tool_id]

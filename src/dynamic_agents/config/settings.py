@@ -2,18 +2,18 @@
 
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlparse
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from dynamic_agents.models.gateway import (
     DEFAULT_GEMINI_MODEL,
-    DEFAULT_OLLAMA_MODEL,
     DEFAULT_OPENROUTER_MODEL,
 )
 
-#: Providers this build can talk to.
-SUPPORTED_PROVIDERS = ("openrouter", "gemini", "ollama")
+#: Hosted providers available in the web application.
+SUPPORTED_PROVIDERS = ("openrouter", "gemini")
 
 
 class Settings(BaseSettings):
@@ -34,14 +34,29 @@ class Settings(BaseSettings):
         default="https://openrouter.ai/api/v1", validation_alias="OPENROUTER_BASE_URL"
     )
     google_model: str | None = Field(default=None, validation_alias="GOOGLE_MODEL")
-    ollama_base_url: str = Field(default="http://localhost:11434", validation_alias="OLLAMA_BASE_URL")
-    ollama_model: str | None = Field(default=None, validation_alias="OLLAMA_MODEL")
     google_api_key: str | None = Field(default=None, validation_alias="GOOGLE_API_KEY")
+    model_input_cost_per_million_usd: float | None = Field(
+        default=None,
+        ge=0,
+        le=1_000_000,
+        allow_inf_nan=False,
+        validation_alias="MODEL_INPUT_COST_PER_MILLION_USD",
+    )
+    model_output_cost_per_million_usd: float | None = Field(
+        default=None,
+        ge=0,
+        le=1_000_000,
+        allow_inf_nan=False,
+        validation_alias="MODEL_OUTPUT_COST_PER_MILLION_USD",
+    )
     groq_api_key: str | None = Field(default=None, validation_alias="GROQ_API_KEY")
     openai_api_key: str | None = Field(default=None, validation_alias="OPENAI_API_KEY")
     anthropic_api_key: str | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
     max_agents_per_run: int = Field(default=12, ge=1, le=100, validation_alias="MAX_AGENTS_PER_RUN")
     max_tasks_per_run: int = Field(default=32, ge=1, le=500, validation_alias="MAX_TASKS_PER_RUN")
+    max_agent_replacements_per_run: int = Field(
+        default=1, ge=0, le=20, validation_alias="MAX_AGENT_REPLACEMENTS_PER_RUN"
+    )
     max_parallel_tasks: int = Field(default=8, ge=1, le=100, validation_alias="MAX_PARALLEL_TASKS")
     max_model_calls: int = Field(default=100, ge=1, le=10000, validation_alias="MAX_MODEL_CALLS")
     max_tool_calls_per_agent: int = Field(
@@ -58,8 +73,36 @@ class Settings(BaseSettings):
     )
     knowledge_top_k: int = Field(default=8, ge=1, le=100, validation_alias="KNOWLEDGE_TOP_K")
     allowed_http_domains: str = Field(default="", validation_alias="ALLOWED_HTTP_DOMAINS")
+    cors_allowed_origins: str = Field(
+        default="http://localhost:5173,http://127.0.0.1:5173",
+        validation_alias="CORS_ALLOWED_ORIGINS",
+    )
     data_dir: Path = Field(default=Path(".data"), validation_alias="DATA_DIR")
     log_json: bool = Field(default=False, validation_alias="LOG_JSON")
+
+    @field_validator("cors_allowed_origins")
+    @classmethod
+    def validate_cors_allowed_origins(cls, value: str) -> str:
+        origins = [origin.strip().rstrip("/") for origin in value.split(",") if origin.strip()]
+        for origin in origins:
+            parsed = urlparse(origin)
+            if (
+                parsed.scheme not in {"http", "https"}
+                or not parsed.hostname
+                or parsed.path
+                or parsed.query
+                or parsed.fragment
+                or parsed.username
+                or parsed.password
+                or origin == "*"
+            ):
+                raise ValueError("CORS origins must be explicit HTTP or HTTPS origins")
+        return ",".join(origins)
+
+    @property
+    def cors_origins(self) -> list[str]:
+        """Return the explicitly configured browser origins."""
+        return [origin for origin in self.cors_allowed_origins.split(",") if origin]
 
     @property
     def allowed_domains(self) -> set[str]:
@@ -75,8 +118,6 @@ class Settings(BaseSettings):
     @property
     def active_model(self) -> str:
         """Return the model id that the current provider should use."""
-        if self.provider == "ollama":
-            return self.ollama_model or DEFAULT_OLLAMA_MODEL
         if self.provider == "gemini":
             return self.google_model or DEFAULT_GEMINI_MODEL
         return self.openrouter_model or DEFAULT_OPENROUTER_MODEL
@@ -89,10 +130,6 @@ class Settings(BaseSettings):
                 return "OPENROUTER_API_KEY is missing; add your API key in Setup & API Keys."
             if not self.openrouter_model:
                 return "OPENROUTER_MODEL is missing; set a currently available model in .env."
-            return None
-        if provider == "ollama":
-            if not self.ollama_base_url:
-                return "OLLAMA_BASE_URL is missing; point it at your local Ollama server."
             return None
         if provider == "gemini":
             if not self.google_api_key:

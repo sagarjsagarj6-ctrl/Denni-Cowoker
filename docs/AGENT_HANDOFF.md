@@ -1,0 +1,90 @@
+# Agent Handoff
+
+## Objective
+
+Continue the existing Denni Coworker project toward correct local, single-operator operation of both the full dynamic-agent web workflow and an independently reusable Python framework. Public hosting is a future goal, not current scope. Local provider setup may save settings in `.env` or through the local setup flow; keep the API loopback-bound because it has no authentication. Preserve current functionality and all pre-existing working-tree changes. Work incrementally according to `IMPLEMENTATION_PLAN.md`; do not claim unfinished features are complete.
+
+## Read first on handoff
+
+1. `docs/AGENT_HANDOFF.md`
+2. `docs/PROJECT_STATE.md`
+3. `docs/ARCHITECTURE.md`
+4. `docs/IMPLEMENTATION_PLAN.md`
+5. `docs/DECISIONS.md`
+6. Then inspect only the source files relevant to the next plan item.
+
+## Current position
+
+- Phases 1 through 9 are complete; Phase 10 remains in progress because several core requirements in the full brief are still missing.
+- Local completion phases A-C and future public-release criteria are tracked in `docs/IMPLEMENTATION_PLAN.md`. Public BYOK/session isolation is not a local blocker; public exposure remains unsupported until the future release criteria pass.
+- The `dynamic_agents.DynamicAgents` Python framework facade and bounded custom-tool execution are implemented; the latest 2026-11-04 full suite reports 134 passing tests. Continue validating the end-to-end workflow and packaging without claiming public hosted HTTP support.
+- Phase 9 wired actual permissioned tool execution into specialist runtime, bounded calculator evaluation, added tool events/counters, three inline Dynamic-mode demos, and measured run/task/registry metrics in the workspace.
+- Remaining validation: visual browser smoke test when local browser access is enabled and Docker/Compose build when Docker is installed.
+- API run/resume file paths and knowledge-ingest roots are confined to resolved `DATA_DIR`; CLI file paths remain operator-controlled. Upload endpoints save under `DATA_DIR`.
+- CORS uses `CORS_ALLOWED_ORIGINS`, defaulting to local Vite origins; Compose published ports bind to `127.0.0.1`. No authentication layer exists, so network-facing binds are not supported.
+- Persistent agent definitions and versioned identity are stored separately from runtime instances. The registry API returns safe persisted profile data and omits system instructions.
+- Active task execution supports cooperative pause, resume, and cancel at task-wave boundaries. Controls are process-local; after API restart, a paused run is recovered as an interrupted checkpoint.
+- Dockerfile no longer references missing `dataset/`; the example uses configured real providers. Docker build remains unverified because Docker is unavailable here.
+- Live runs use model-generated `CapabilityRequirementSet` data, exact fingerprint retrieval, and explainable mandatory-capability set coverage. Reused tools are narrowed to those required by assigned work; uncovered work gets bounded generated specialists, which are persisted for later reuse.
+- `master/planner.py::plan()` remains a static compatibility helper used by legacy policy/planner tests; `OrchestrationService.run()` uses `plan_for_task()` and does not select fixed business roles.
+- Partial match suggestions compare normalized capability keys and explain uncovered keys; they are not semantic similarity. The greedy coverage selector is integrated into live planning and has regression coverage.
+- Each actual specialist attempt now writes an immutable safe row to `agent_execution_history`; the registry API exposes aggregate measured performance, capability-assigned task success rates, and bounded per-agent history. Equal-coverage candidates use the conservative smoothed reliability score, then measured duration and tool count. The registry panel distinguishes observed success from the ranking score.
+- Semantic capability retrieval is implemented as a separate structured model reranker, never as hash similarity. It is bounded to 16 eligible registry candidates and 32 requirements; only confidence >=0.84 is accepted after agent, capability-key, model/lifecycle, and exact-tool checks. Selected link provenance is stored in `TeamPlan`, revalidated by `TeamPlanValidator`, and shown in the capability panel. The score is an uncalibrated model estimate and is not evidence verification.
+- Failed tasks are checkpointed and can get a bounded replacement specialist, with a run-wide replacement budget reserved by planning. Failed runs with a saved team plan can resume over the API when the caller resubmits matching request, files, context, company scope and current RAG evidence; successful task results are skipped. Input is stored as a fingerprint, not as a duplicate raw prompt. API startup marks active runs from exited local worker processes failed, retaining their retryable checkpoints and adding a timeline event. Planning failures without a saved team remain nonresumable; distributed-host recovery is unsupported.
+- Model HTTP 429 failures retain checkpoints and stop replacement creation because the configured route would not change. The provider gateway handles its own retry/fallback behavior first.
+- Active runs accept up to eight text amendments; the orchestrator replans them between task waves with refreshed company-scoped RAG context. Successful results survive only when their task, assignee, agent configuration and dependency contracts remain unchanged. The composer accepts updates while the run is active; completed runs reject them.
+- `RunEvent` is a typed, append-only SQLite event log with per-run sequence cursor, bounded safe metadata and operation provenance. `GET /v1/runs/{id}/events?after=N&limit=M` provides ordered pagination; `/events/stream?after=N` exposes SSE with `Last-Event-ID` replay. Events include requirement generation, registry search diagnostics, registered agent retrieval, agent definition creation, team composition, stages, tasks, checkpoints and replacement operations. The browser uses native EventSource reconnect and sequence deduplication; cursor polling is the fallback.
+- The Dynamic workspace includes team topology, dependency-depth task graph, safe agent/task inspectors, expandable filtered event timeline, run results and JSON export. It uses native React/CSS graph layout; agent provenance is shown only when backend events or identity references provide it. It reports actual duration, success/failure, retries, tool/model usage, coverage, replacements, agent reuse/creation, registry planning duration, provider-reported cost, and a separate estimate when provider token totals and operator rates are configured. Pause/resume/cancel controls take effect at task-wave boundaries.
+- Agents may request only assigned and permitted tools. File tools receive evidence IDs, and runtime derives the path from supplied local evidence. Tool outputs are capped and reflected in task/run counters and safe events. The calculator rejects unsupported or over-sized expressions.
+- Three inline demo prompts load into Dynamic mode: incident triage, current security research (Google Search consent required), and illustrative revenue/margin analysis. The demos do not auto-submit or modify external systems.
+- The SSE route reads the durable SQLite event log in pages, checking for new events every 500 ms. It works for the current single-process setup; multi-worker deployment needs shared pub/sub or a dedicated event broker. Terminal runs close the stream with a `stream-end` frame; saved-run refresh replays the event history from cursor zero.
+- Remaining environment validation: browser smoke testing and Docker build validation. Registry planning duration includes semantic reranking and team selection. Distributed worker control and event delivery remain unsupported.
+
+## Working-tree handling
+
+At handoff, `git status --short` showed pre-existing modified files across README/config/backend/frontend/tests plus untracked `tests/unit/test_planner.py`. The current checkout is on `main`, commit `4e52ec7`; do not reset, clean, stash, or rewrite those changes. Recheck status before and after each phase and list only changes made by the current phase in the progress docs.
+
+## Latest validation evidence
+
+- After the cooperative run-control change, 17 focused tests passed. The full 127-test suite also passed under a temporary command-line-only socket-free selector harness.
+- The default Windows event loop still hangs before the first async test enters project code: Python's `socket.socketpair` fallback blocks in `accept`. The harness bypasses this OS operation and polls the empty selector; it exercises the async application paths but does not validate native Windows socket wakeups.
+- Ruff, mypy (56 source files), compileall over source/examples/tests, frontend lint/build, and `git diff --check` passed.
+- Browser visual checking remains unavailable in Work settings, and Docker is not installed.
+
+Earlier full-suite validation before the run-control change: `.venv\Scripts\python.exe -m pytest -ra` — **117 passed**, one Starlette/httpx deprecation warning; ruff, mypy (56 source files), compileall, frontend lint/build, and `git diff --check` passed. Tests use deterministic or injected gateways; no hosted request was made. This earlier test result does not validate the new async control flow.
+
+Phase 4 files updated: `src/dynamic_agents/models/domain.py`, `persistence/db.py`, `persistence/repositories.py`, `agents/registry.py`, `core/lifecycle.py`, `master/planner.py`, `core/orchestrator.py`, `api/app.py`, `frontend/src/components/AgentsRegisterPanel.jsx`, and registry/planner/API/orchestration tests. The persistent registry stores definitions and lifecycle state; team runtime state remains per-run.
+
+Phase 5 updated `config/settings.py`, `.env.example`, `models/domain.py`, `input/normalizer.py`, `agents/registry.py`, `tasks/graph.py`, `core/orchestrator.py`, `api/app.py`, and task/normalizer/settings/orchestration/API tests. Failed-run resume requires the same fingerprinted input and reuses only successful task results. Later recovery code detects exited local worker processes at API service initialization and makes eligible checkpoints retryable.
+
+Phase 6 updated `core/events.py`, `persistence/db.py`, `persistence/repositories.py`, `core/orchestrator.py`, `api/app.py`, and event/API/orchestration tests. Events come from actual run, stage, task, checkpoint, and replacement operations; sensitive payload keys are rejected.
+
+Phase 7 updated `frontend/src/App.jsx`, `frontend/src/api/client.js`, `frontend/src/components/WorkflowVisualizer.jsx`, `frontend/src/index.css`, `src/dynamic_agents/core/events.py`, `src/dynamic_agents/core/orchestrator.py`, `src/dynamic_agents/master/planner.py`, `tests/unit/test_events.py`, and `tests/integration/test_orchestration.py`. It wired the browser to the cursor event endpoint, added real planning provenance, interactive team/task views, safe inspectors, event filtering/details and a result export.
+
+Phase 8 updated `src/dynamic_agents/api/app.py`, `frontend/src/api/client.js`, `frontend/src/App.jsx`, `frontend/src/components/WorkflowVisualizer.jsx`, `frontend/src/index.css`, `src/dynamic_agents/core/events.py`, `src/dynamic_agents/master/planner.py`, and API/event/orchestration tests. It added active SSE delivery, cursor replay with `Last-Event-ID`, terminal close, browser reconnect/deduplication and paginated polling fallback.
+
+Concrete next action: regain full asynchronous test execution on this Windows environment or run the suite in an environment that can create local asyncio socket pairs, then complete the browser/Docker validation if those tools become available. Keep semantic match scores labeled as uncalibrated estimates; never infer semantic equivalence from fingerprints or basic lexical overlap.
+
+Phase 9 updated `README.md`, `docs/PROJECT_STATE.md`, `docs/IMPLEMENTATION_PLAN.md`, `docs/DECISIONS.md`, `docs/ARCHITECTURE.md`, `docs/AGENT_HANDOFF.md`, `frontend/src/components/ConversationPanel.jsx`, `frontend/src/components/WorkflowVisualizer.jsx`, `src/dynamic_agents/agents/runtime.py`, `src/dynamic_agents/core/events.py`, `src/dynamic_agents/core/orchestrator.py`, `src/dynamic_agents/tools/builtin/tools.py`, `tests/unit/test_runtime.py`, `tests/unit/test_tools.py`, and `tests/integration/test_orchestration.py`. It adds actual bounded tool calls (including safe evidence-ID file resolution), tool events, metric views and the three demo prompts. A full browser smoke test and Docker build remain unavailable in this environment.
+
+Phase 10 updated `models/capabilities.py`, `models/domain.py`, `agents/registry.py`, `master/planner.py`, `master/policies.py`, `core/events.py`, `api/app.py`, `persistence/db.py`, `persistence/repositories.py`, `core/orchestrator.py`, the registry and workflow UI/API client, `README.md`, the engineering docs and planner/registry/orchestration/API tests. It persists agent-attempt outcomes, uses measured reliability only after coverage ties, adds bounded model-assisted semantic capability retrieval with stored provenance and a 0.84 threshold, fixes single-capability registered-agent reuse, and removes private agent system instructions from public team/snapshot responses. New run controls have static checks and focused synchronous tests; full async tests are currently constrained by Windows loopback socket creation. Browser and Docker checks remain unavailable.
+
+The run-control slice adds task-wave boundary callbacks, process-local pause/resume/cancel requests, pause-aware execution timeouts, persisted `run.paused`/`run.cancelled` events, startup recovery of paused records, workflow-panel controls, API wiring, and graph/API regression tests.
+
+The failed-run chat action resubmits the original request context through the existing fingerprint-checked resume endpoint and replaces that run's conversation card. Context remains in memory only; a reload removes the button, although the API resume route remains available. Frontend lint/build passed after this change, with six React purity warnings for timestamp rendering. Browser and Docker validation remain unavailable.
+
+The workflow panel now exposes the 20 most recent saved runs. Selecting one fetches its run/team/result record and reconnects the visual feed to its persisted event history. The new newest-first API history test and the existing run/resume API test pass with the command-line socket-free selector harness. Frontend lint/build pass; browser interaction is still unverified because Work settings disable browser automation.
+
+Registry execution history now captures per-agent provider token usage when returned by the gateway. With both operator rates set, the registry estimates average task cost and uses it only after mandatory coverage and reliability tie; estimates appear in the registry panel and selected team plan. Missing usage or either rate leaves the estimate unavailable. Focused registry, API, and orchestration tests cover ordering, token persistence, rate calculation, and cost tie-breaking.
+
+Latest full-suite result: 130 tests pass with the temporary Windows socket-free selector runner; Ruff, mypy, compileall, frontend lint/build and `git diff --check` pass. The normal asyncio loop hangs before tests start on this host. Local Vite/FastAPI HTTP smoke checks are blocked by OS socket permissions, browser control is disabled in Work settings, and Docker is absent. Only generated pytest database directories were deleted; the application SQLite database remains.
+
+The active-run requirement slice updated `tasks/graph.py`, `core/events.py`, `core/orchestrator.py`, `api/app.py`, `frontend/src/api/client.js`, `frontend/src/App.jsx`, `frontend/src/components/ConversationPanel.jsx`, and graph/API/orchestration tests. It adds active-run requirement amendments, safe wave-boundary replanning with refreshed shared RAG, contract-based checkpoint retention, and a live composer update path. At that point token/cost accounting and explicit modes remained open; a later slice adds provider-reported usage and selectable modes. Visual browser testing and Docker validation remain open.
+
+The structured handoff slice updated `models/domain.py`, `agents/runtime.py`, `tasks/graph.py`, `core/events.py`, `core/orchestrator.py`, `frontend/src/components/WorkflowVisualizer.jsx`, `frontend/src/index.css`, architecture/decision/state docs, and graph/runtime/orchestration tests. Specialists receive bounded untrusted structured results from direct dependencies; each transfer is saved as a typed reference and `agent.handoff` event, and the workspace shows sender-to-recipient links. Eleven focused tests, Ruff, mypy (56 files), frontend lint, and build pass. Registry planning duration is also emitted to the workspace and is documented with its measurement scope.
+
+The mode and usage slice adds selectable supervisor-led and single-agent execution, persists the selected mode on runs/plans, and records provider token counts and explicit provider-returned cost in run JSON. The Dynamic workspace exposes the mode selector. Provider-repair handling preserves HTTP 429 errors. The hosted-only provider cleanup removes Ollama from UI, API, settings, gateway, examples, and README; regression tests cover rejection of the removed provider. Optional estimated cost uses frozen operator-supplied input/output rates and provider-reported token totals; actual provider cost remains separate. The latest registry metric stores assigned capability keys in each task attempt and shows per-capability observed task outcomes, with an idempotent SQLite column migration for existing local databases.
+
+## Documentation protocol
+
+After each major phase, update `PROJECT_STATE.md`, `IMPLEMENTATION_PLAN.md`, `DECISIONS.md`, and this handoff with modified files, exact validation commands/results, unresolved items, and the next concrete action. Add research source details to `RESEARCH_METHODOLOGY.md` whenever external references are consulted.

@@ -12,7 +12,9 @@ _service_instance: OrchestrationService | None = None
 @lru_cache(maxsize=1)
 def get_service() -> OrchestrationService:
     global _service_instance
-    _service_instance = OrchestrationService(get_settings())
+    service = OrchestrationService(get_settings())
+    service.recover_interrupted_runs()
+    _service_instance = service
     return _service_instance
 
 

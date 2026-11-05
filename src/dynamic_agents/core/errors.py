@@ -31,3 +31,7 @@ class InputSecurityError(DynamicAgentsError):
 
 class OrchestrationError(DynamicAgentsError):
     """The task graph could not complete."""
+
+
+class RunCancelled(OrchestrationError):
+    """A run received a cancellation request at a safe task boundary."""

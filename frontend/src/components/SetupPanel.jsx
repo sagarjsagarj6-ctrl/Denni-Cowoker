@@ -7,8 +7,7 @@ import {
   EyeOff,
   RefreshCw,
   Zap,
-  Cloud,
-  Cpu
+  Cloud
 } from 'lucide-react';
 import { api } from '../api/client';
 
@@ -21,9 +20,7 @@ export default function SetupPanel({ onConfigUpdated }) {
   const [baseUrl, setBaseUrl] = useState('https://openrouter.ai/api/v1');
   const [googleApiKey, setGoogleApiKey] = useState('');
   const [maskedGoogleKey, setMaskedGoogleKey] = useState('');
-  const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
-  const [ollamaModel, setOllamaModel] = useState('qwen2.5:7b');
-  const [ollamaBaseUrl, setOllamaBaseUrl] = useState('http://localhost:11434');
+  const [geminiModel, setGeminiModel] = useState('gemini-flash-lite-latest');
 
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
@@ -39,9 +36,9 @@ export default function SetupPanel({ onConfigUpdated }) {
         if (cfg.openrouter_base_url) setBaseUrl(cfg.openrouter_base_url);
         if (cfg.google_api_key_masked) setMaskedGoogleKey(cfg.google_api_key_masked);
         if (cfg.google_model) setGeminiModel(cfg.google_model);
-        if (cfg.ollama_model) setOllamaModel(cfg.ollama_model);
-        if (cfg.ollama_base_url) setOllamaBaseUrl(cfg.ollama_base_url);
-        if (cfg.model_provider) setProvider(cfg.model_provider);
+        if (cfg.model_provider === 'gemini' || cfg.model_provider === 'openrouter') {
+          setProvider(cfg.model_provider);
+        }
       } catch (err) {
         console.error('Failed to load config:', err);
       }
@@ -50,13 +47,6 @@ export default function SetupPanel({ onConfigUpdated }) {
   }, []);
 
   const buildPayload = () => {
-    if (provider === 'ollama') {
-      return {
-        model_provider: 'ollama',
-        ollama_base_url: ollamaBaseUrl.trim() || undefined,
-        ollama_model: ollamaModel.trim() || undefined,
-      };
-    }
     if (provider === 'gemini') {
       return {
         model_provider: 'gemini',
@@ -126,7 +116,6 @@ export default function SetupPanel({ onConfigUpdated }) {
   };
 
   const activeModel = {
-    ollama: ollamaModel,
     gemini: geminiModel,
     openrouter: model,
   }[provider];
@@ -139,7 +128,7 @@ export default function SetupPanel({ onConfigUpdated }) {
             AI Provider & API Key
           </h2>
           <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
-            Choose a hosted model provider, or run a local Ollama model. Each hosted provider has its own usage limits and pricing.
+            Choose a hosted model provider. Usage limits and pricing depend on your provider, model, and account.
           </p>
         </div>
 
@@ -148,7 +137,7 @@ export default function SetupPanel({ onConfigUpdated }) {
           <div className="form-group">
             <label className="form-label">
               <span>Provider</span>
-              <span className="form-hint">Hosted provider API key, or local Ollama</span>
+              <span className="form-hint">Hosted provider API key</span>
             </label>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button
@@ -198,31 +187,6 @@ export default function SetupPanel({ onConfigUpdated }) {
                   <strong style={{ display: 'block', fontSize: 13 }}>Google Gemini (cloud)</strong>
                   <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
                     Google AI Studio API key; quota and pricing vary
-                  </span>
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setProvider('ollama')}
-                style={{
-                  flex: '1 1 220px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '10px 12px',
-                  borderRadius: 8,
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  border: provider === 'ollama' ? '1px solid var(--accent-primary)' : '1px solid var(--border-subtle)',
-                  background: provider === 'ollama' ? 'rgba(99,102,241,0.08)' : 'transparent',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                <Cpu size={16} />
-                <span>
-                  <strong style={{ display: 'block', fontSize: 13 }}>Ollama (local, free)</strong>
-                  <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                    No API key, unlimited, runs on your machine
                   </span>
                 </span>
               </button>
@@ -324,27 +288,7 @@ export default function SetupPanel({ onConfigUpdated }) {
                 </div>
               </div>
             </>
-          ) : (
-            <>
-              {/* Ollama server */}
-              <div className="form-group">
-                <label className="form-label">
-                  <span>Ollama Server URL</span>
-                </label>
-                <input
-                  type="text"
-                  value={ollamaBaseUrl}
-                  onChange={(e) => setOllamaBaseUrl(e.target.value)}
-                  className="form-input mono"
-                  placeholder="http://localhost:11434"
-                />
-                <div className="form-hint">
-                  Start the server with <code>ollama serve</code>, then pull a model with{' '}
-                  <code>ollama pull {ollamaModel || 'qwen2.5:7b'}</code>.
-                </div>
-              </div>
-            </>
-          )}
+          ) : null}
 
           {/* Model Selection */}
           <div className="form-group">
@@ -353,17 +297,12 @@ export default function SetupPanel({ onConfigUpdated }) {
             </label>
             <input
               type="text"
-              placeholder={
-                provider === 'ollama'
-                  ? 'Enter a pulled Ollama model ID (e.g. llama3.1:8b)'
-                  : provider === 'gemini'
-                    ? 'Enter a Gemini model ID (e.g. gemini-2.5-flash)'
-                    : 'Enter a model ID (e.g. openai/gpt-4o-mini)'
-              }
+              placeholder={provider === 'gemini'
+                ? 'Enter a Gemini model ID (e.g. gemini-2.5-flash)'
+                : 'Enter a model ID (e.g. openai/gpt-4o-mini)'}
               value={activeModel}
               onChange={(e) => {
-                if (provider === 'ollama') setOllamaModel(e.target.value);
-                else if (provider === 'gemini') setGeminiModel(e.target.value);
+                if (provider === 'gemini') setGeminiModel(e.target.value);
                 else setModel(e.target.value);
               }}
               className="form-input mono"

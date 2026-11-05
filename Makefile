@@ -1,7 +1,7 @@
 .PHONY: install test lint format typecheck check serve
 
 install:
-	uv sync --extra dev
+	uv sync --extra dev --extra web
 
 test:
 	uv run pytest

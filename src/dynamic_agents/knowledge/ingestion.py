@@ -23,7 +23,11 @@ class KnowledgeIngestor:
 
     def ingest(self, directory: str, company_id: str | None = None) -> int:
         root = Path(directory).resolve()
-        files = [path for path in root.rglob("*") if path.is_file()]
+        files = sorted(
+            path
+            for path in root.rglob("*")
+            if path.is_file() and path.resolve().is_relative_to(root)
+        )
         count = 0
         for path in files:
             normalized = self.normalizer.normalize(

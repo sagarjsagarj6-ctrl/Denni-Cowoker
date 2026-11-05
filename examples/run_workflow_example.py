@@ -1,11 +1,10 @@
-"""Run and resume a simple request with the local deterministic provider."""
+"""Run and resume a simple request with the configured model provider."""
 
 import asyncio
-from pathlib import Path
 
 from rich.console import Console
 
-from dynamic_agents.config.settings import Settings
+from dynamic_agents.config.settings import get_settings
 from dynamic_agents.core.orchestrator import OrchestrationService
 from dynamic_agents.input.envelope import make_envelope
 
@@ -13,11 +12,9 @@ console = Console()
 
 
 async def main() -> None:
-    settings = Settings(
-        model_provider="test",
-        database_url="sqlite:///./.data/dynamic_agents.db",
-        data_dir=Path(".data"),
-    )
+    settings = get_settings()
+    if provider_error := settings.provider_error():
+        raise RuntimeError(f"Configure a model provider before running this example: {provider_error}")
     service = OrchestrationService(settings)
     request = "Review an operational change and identify risks and required validation."
 

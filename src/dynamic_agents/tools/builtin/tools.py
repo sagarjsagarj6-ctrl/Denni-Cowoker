@@ -5,9 +5,10 @@ from __future__ import annotations
 import ast
 import csv
 import json
+import math
 import operator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlparse
 
 import httpx
@@ -19,13 +20,19 @@ class CalculatorTool:
 
     def execute(self, payload: dict[str, Any]) -> dict[str, Any]:
         expression = str(payload.get("expression", ""))
-        if len(expression) > 200:
-            raise ValueError("expression too long")
+        if not expression.strip() or len(expression) > 200:
+            raise ValueError("expression must contain 1 to 200 characters")
         tree = ast.parse(expression, mode="eval")
-        return {"value": _safe_eval(tree.body)}
+        nodes = list(ast.walk(tree))
+        if len(nodes) > 64:
+            raise ValueError("expression contains too many operations")
+        value = _safe_eval(tree.body)
+        return {"value": value}
 
 
-def _safe_eval(node: ast.AST) -> float | int:
+def _safe_eval(node: ast.AST, depth: int = 0) -> float | int:
+    if depth > 16:
+        raise ValueError("expression nesting exceeds limit")
     operations = {
         ast.Add: operator.add,
         ast.Sub: operator.sub,
@@ -33,17 +40,32 @@ def _safe_eval(node: ast.AST) -> float | int:
         ast.Div: operator.truediv,
         ast.Pow: operator.pow,
     }
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-        return node.value
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        value = cast(int | float, node.value)
+        _validate_calculator_value(value)
+        return value
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
-        value = _safe_eval(node.operand)
-        return value if isinstance(node.op, ast.UAdd) else -value
+        value = _safe_eval(node.operand, depth + 1)
+        result = value if isinstance(node.op, ast.UAdd) else -value
+        _validate_calculator_value(result)
+        return result
     if isinstance(node, ast.BinOp) and type(node.op) in operations:
-        left, right = _safe_eval(node.left), _safe_eval(node.right)
+        left, right = _safe_eval(node.left, depth + 1), _safe_eval(node.right, depth + 1)
         if isinstance(node.op, ast.Pow) and abs(right) > 8:
             raise ValueError("exponent exceeds limit")
-        return operations[type(node.op)](left, right)
+        result = operations[type(node.op)](left, right)
+        if type(result) not in (int, float):
+            raise ValueError("expression must produce a real number")
+        _validate_calculator_value(result)
+        return result
     raise ValueError("only bounded arithmetic is allowed")
+
+
+def _validate_calculator_value(value: int | float) -> None:
+    if type(value) is float and not math.isfinite(value):
+        raise ValueError("expression result must be finite")
+    if abs(value) > 1e100:
+        raise ValueError("expression value exceeds the magnitude limit")
 
 
 class FileReaderTool:

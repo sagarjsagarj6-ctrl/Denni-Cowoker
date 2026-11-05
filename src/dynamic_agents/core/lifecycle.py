@@ -1,6 +1,7 @@
 """Runtime team lifecycle helpers."""
 
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from dynamic_agents.models.domain import AgentRuntime, AgentRuntimeState, Team, TeamPlan
 
@@ -12,7 +13,7 @@ class TeamBuilder:
         team_id = f"team_{plan.request_id.removeprefix('req_')[:20]}"
         runtimes = [
             AgentRuntime(
-                runtime_id=f"rt_{agent.agent_id}",
+                runtime_id=f"rt_{uuid4().hex}",
                 agent_id=agent.agent_id,
                 state=AgentRuntimeState.ready,
             )

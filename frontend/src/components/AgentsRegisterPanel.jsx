@@ -5,8 +5,11 @@ import {
   Cpu, 
   Wrench, 
   Sparkles, 
-  BookOpen, 
-  Check
+  BookOpen,
+  Activity,
+  ChevronDown,
+  ChevronUp,
+  Clock3,
 } from 'lucide-react';
 import { api } from '../api/client';
 
@@ -15,6 +18,9 @@ export default function AgentsRegisterPanel() {
   const [filterType, setFilterType] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
+  const [expandedAgentId, setExpandedAgentId] = useState(null);
+  const [historyByAgent, setHistoryByAgent] = useState({});
+  const [historyLoadingId, setHistoryLoadingId] = useState(null);
 
   useEffect(() => {
     async function loadAgents() {
@@ -29,6 +35,25 @@ export default function AgentsRegisterPanel() {
     }
     loadAgents();
   }, []);
+
+  async function toggleHistory(agentId) {
+    if (expandedAgentId === agentId) {
+      setExpandedAgentId(null);
+      return;
+    }
+    setExpandedAgentId(agentId);
+    if (historyByAgent[agentId]) return;
+    setHistoryLoadingId(agentId);
+    try {
+      const response = await api.getAgentHistory(agentId);
+      setHistoryByAgent((current) => ({ ...current, [agentId]: response.executions || [] }));
+    } catch (err) {
+      console.error('Failed to load agent execution history:', err);
+      setHistoryByAgent((current) => ({ ...current, [agentId]: [] }));
+    } finally {
+      setHistoryLoadingId(null);
+    }
+  }
 
   const filteredAgents = agents.filter((agent) => {
     const matchesFilter = filterType === 'all' || agent.type === filterType;
@@ -49,7 +74,7 @@ export default function AgentsRegisterPanel() {
               Agents Register & Capability Catalog
             </h2>
             <p style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-              Registered autonomous roles ready for dynamic team orchestration and capability discovery.
+              Persistent specialist definitions available for exact capability reuse.
             </p>
           </div>
 
@@ -98,6 +123,12 @@ export default function AgentsRegisterPanel() {
           <div style={{ textAlign: 'center', padding: '60px', color: 'var(--text-muted)' }}>
             Loading agents registry...
           </div>
+        ) : filteredAgents.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '56px 24px', color: 'var(--text-muted)' }}>
+            {agents.length === 0
+              ? 'No reusable agents are registered yet. Run a task to create the first capability-based agent.'
+              : 'No registered agent matches this search or filter.'}
+          </div>
         ) : (
           <div className="agents-grid" style={{ padding: 0 }}>
             {filteredAgents.map((agent) => (
@@ -123,6 +154,73 @@ export default function AgentsRegisterPanel() {
                 </div>
 
                 <div className="agent-card-desc">{agent.description}</div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                    gap: 8,
+                    padding: '10px 12px',
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: 9,
+                    background: 'var(--bg-secondary)',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>Attempts</div>
+                    <strong style={{ fontSize: 13, color: 'var(--text-primary)' }}>
+                      {agent.performance?.attempted_count ?? 0}
+                    </strong>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>Succeeded</div>
+                    <strong style={{ fontSize: 13, color: 'var(--text-primary)' }}>
+                      {agent.performance?.succeeded_count ?? 0}
+                    </strong>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>Failed</div>
+                    <strong style={{ fontSize: 13, color: 'var(--text-primary)' }}>
+                      {agent.performance?.failed_count ?? 0}
+                    </strong>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>Selection score</div>
+                    <strong style={{ fontSize: 13, color: 'var(--text-primary)' }}>
+                      {!agent.performance?.attempted_count
+                        ? '—'
+                        : `${Math.round(agent.performance.reliability_score * 100)}%`}
+                    </strong>
+                  </div>
+                  <div style={{ gridColumn: '1 / -1', fontSize: 10, color: 'var(--text-muted)' }}>
+                    Historical cost estimate per task:{' '}
+                    {agent.performance?.estimated_cost_per_attempt_usd == null
+                      ? 'unavailable until provider token usage and both operator rates are recorded'
+                      : `$${agent.performance.estimated_cost_per_attempt_usd.toFixed(6)} from ${agent.performance.token_usage_attempt_count} measured attempt(s)`}
+                  </div>
+                  <div style={{ gridColumn: '1 / -1', fontSize: 10, color: 'var(--text-muted)' }}>
+                    Observed success rate:{' '}
+                    {agent.performance?.success_rate == null
+                      ? 'no completed attempts'
+                      : `${Math.round(agent.performance.success_rate * 100)}%`}
+                  </div>
+                </div>
+
+                {agent.performance?.capability_success_rates?.length > 0 && (
+                  <div style={{ padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: 8 }}>
+                    <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>
+                      Observed task success by capability
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {agent.performance.capability_success_rates.map((metric) => (
+                        <span key={metric.capability_key} className="tool-chip">
+                          {metric.capability_key.replaceAll('_', ' ')} ·{' '}
+                          {Math.round(metric.success_rate * 100)}% ({metric.succeeded_count}/{metric.attempted_count})
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Capabilities */}
                 <div>
@@ -162,7 +260,7 @@ export default function AgentsRegisterPanel() {
                   </div>
                 </div>
 
-                {/* System Prompt & Model */}
+                {/* Model Route */}
                 <div
                   style={{
                     background: 'var(--bg-secondary)',
@@ -174,14 +272,68 @@ export default function AgentsRegisterPanel() {
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                    <span>Model: <strong style={{ color: 'var(--text-secondary)' }}>{agent.model}</strong></span>
-                    <span style={{ color: 'var(--accent-emerald)', display: 'flex', alignItems: 'center', gap: 4 }}>
-                      <Check size={10} /> Ready
+                    <span>Model route: <strong style={{ color: 'var(--text-secondary)' }}>{agent.model}</strong></span>
+                    <span
+                      style={{ color: 'var(--text-muted)' }}
+                      title={agent.capability_fingerprint}
+                    >
+                      {agent.lifecycle_state} · v{agent.version} · {agent.capability_fingerprint?.slice(0, 12)}
                     </span>
                   </div>
-                  <div style={{ fontStyle: 'italic', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    "{agent.system_instruction}"
-                  </div>
+                </div>
+
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => toggleHistory(agent.agent_id)}
+                    aria-expanded={expandedAgentId === agent.agent_id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 7,
+                      padding: '4px 0',
+                      border: 0,
+                      background: 'transparent',
+                      color: 'var(--accent-primary)',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Activity size={14} />
+                    Recent executions
+                    {expandedAgentId === agent.agent_id ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  </button>
+                  {expandedAgentId === agent.agent_id && (
+                    <div style={{ display: 'grid', gap: 7, marginTop: 5 }}>
+                      {historyLoadingId === agent.agent_id ? (
+                        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Loading execution history…</span>
+                      ) : (historyByAgent[agent.agent_id] || []).length === 0 ? (
+                        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>No recorded executions yet.</span>
+                      ) : historyByAgent[agent.agent_id].map((execution) => (
+                        <div
+                          key={execution.execution_id}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 10,
+                            padding: '7px 9px',
+                            borderRadius: 7,
+                            background: 'var(--bg-secondary)',
+                            fontSize: 11,
+                          }}
+                        >
+                          <span style={{ color: execution.status === 'succeeded' ? 'var(--accent-emerald)' : 'var(--accent-rose)' }}>
+                            {execution.status} · {execution.task_id}
+                          </span>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                            <Clock3 size={11} /> {execution.duration_ms} ms · {execution.model_calls} model calls
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             ))}

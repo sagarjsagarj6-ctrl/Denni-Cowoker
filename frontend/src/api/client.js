@@ -4,6 +4,7 @@
  */
 
 const API_BASE = '/v1';
+export const COMPANY_SCOPE_ID = 'Apex-Mobility';
 
 async function handleResponse(response) {
   if (!response.ok) {
@@ -14,7 +15,9 @@ async function handleResponse(response) {
     } catch {
       // fallback to status text
     }
-    throw new Error(errorDetail);
+    const error = new Error(errorDetail);
+    error.status = response.status;
+    throw error;
   }
   return response.json();
 }
@@ -37,20 +40,55 @@ export const api = {
     return handleResponse(res);
   },
 
-  async respondToConversation(messages) {
+  async respondToConversation(messages, internetConsent = false, companyId = COMPANY_SCOPE_ID) {
     const res = await fetch(`${API_BASE}/conversation/respond`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages }),
+      body: JSON.stringify({
+        messages,
+        internet_consent: internetConsent,
+        company_id: companyId,
+      }),
     });
     return handleResponse(res);
   },
 
-  async createRun({ text, files = [], company_id = null, case_id = null, metadata = {} }) {
+  async research(task, internetConsent) {
+    const res = await fetch(`${API_BASE}/research`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task, internet_consent: internetConsent }),
+    });
+    return handleResponse(res);
+  },
+
+  async createRun({
+    run_id = null,
+    text,
+    files = [],
+    company_id = null,
+    case_id = null,
+    metadata = {},
+    conversation_context = '',
+    orchestration_mode = 'supervisor',
+    internet_consent = false,
+    web_research = null,
+  }) {
     const res = await fetch(`${API_BASE}/runs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, files, company_id, case_id, metadata }),
+      body: JSON.stringify({
+        run_id,
+        text,
+        files,
+        company_id,
+        case_id,
+        metadata,
+        conversation_context,
+        orchestration_mode,
+        internet_consent,
+        web_research,
+      }),
     });
     return handleResponse(res);
   },
@@ -60,11 +98,87 @@ export const api = {
     return handleResponse(res);
   },
 
-  async resumeRun(runId, { resume_token, new_request = '', files = [] }) {
+  async updateRunRequirements(runId, text) {
+    const res = await fetch(`${API_BASE}/runs/${runId}/requirements`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    return handleResponse(res);
+  },
+
+  async pauseRun(runId) {
+    const res = await fetch(`${API_BASE}/runs/${runId}/pause`, { method: 'POST' });
+    return handleResponse(res);
+  },
+
+  async cancelRun(runId) {
+    const res = await fetch(`${API_BASE}/runs/${runId}/cancel`, { method: 'POST' });
+    return handleResponse(res);
+  },
+
+  async continueRun(runId) {
     const res = await fetch(`${API_BASE}/runs/${runId}/resume`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ resume_token, new_request, files }),
+      body: JSON.stringify({}),
+    });
+    return handleResponse(res);
+  },
+
+  async retryFailedRun(runId, {
+    new_request = '',
+    files = [],
+    company_id = null,
+    conversation_context = '',
+    internet_consent = false,
+    web_research = null,
+  }) {
+    const res = await fetch(`${API_BASE}/runs/${runId}/resume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        new_request,
+        files,
+        company_id,
+        conversation_context,
+        internet_consent,
+        web_research,
+      }),
+    });
+    return handleResponse(res);
+  },
+
+  async getRunEvents(runId, { after = 0, limit = 100 } = {}) {
+    const query = new URLSearchParams({ after: String(after), limit: String(limit) });
+    const res = await fetch(`${API_BASE}/runs/${runId}/events?${query}`);
+    return handleResponse(res);
+  },
+
+  openRunEventStream(runId, after = 0) {
+    const query = new URLSearchParams({ after: String(after) });
+    return new EventSource(`${API_BASE}/runs/${runId}/events/stream?${query}`);
+  },
+
+  async resumeRun(runId, {
+    run_id = null,
+    resume_token,
+    new_request = '',
+    files = [],
+    company_id = COMPANY_SCOPE_ID,
+    conversation_context = '',
+  }) {
+    const res = await fetch(`${API_BASE}/runs/${runId}/resume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        run_id,
+        resume_token,
+        new_request,
+        files,
+        company_id,
+        conversation_context,
+      }),
     });
     return handleResponse(res);
   },
@@ -122,6 +236,13 @@ export const api = {
   // Agents Registry
   async getAgentsRegistry() {
     const res = await fetch(`${API_BASE}/agents/registry`);
+    return handleResponse(res);
+  },
+
+  async getAgentHistory(agentId, limit = 50) {
+    const res = await fetch(
+      `${API_BASE}/agents/registry/${encodeURIComponent(agentId)}/history?limit=${limit}`,
+    );
     return handleResponse(res);
   },
 

@@ -11,19 +11,21 @@ requires-python = ">=3.12"
 license = { file = "LICENSE" }
 authors = [{ name = "Denni-Cowoker" }]
 dependencies = [
-  "fastapi>=0.116,<1",
   "httpx>=0.28,<1",
   "openpyxl>=3.1,<4",
   "pydantic>=2.11,<3",
   "pydantic-settings>=2.10,<3",
-  "python-multipart>=0.0.20,<1",
   "rich>=14,<15",
   "structlog>=25,<26",
   "typer>=0.16,<1",
-  "uvicorn[standard]>=0.35,<1",
 ]
 
 [project.optional-dependencies]
+web = [
+  "fastapi>=0.116,<1",
+  "python-multipart>=0.0.20,<1",
+  "uvicorn[standard]>=0.35,<1",
+]
 production = [
   "alembic>=1.16,<2",
   "redis>=6,<7",

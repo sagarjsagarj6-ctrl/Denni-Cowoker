@@ -2,8 +2,16 @@ import httpx
 import pytest
 
 from dynamic_agents.core.errors import ModelProviderError
+from dynamic_agents.master.conversation import ConversationReply
 from dynamic_agents.models.domain import ModelProfile
-from dynamic_agents.models.gateway import GeminiGateway, OpenRouterGateway, make_gateway
+from dynamic_agents.models.gateway import (
+    GeminiGateway,
+    ModelUsageTotals,
+    OpenRouterGateway,
+    activate_model_usage,
+    make_gateway,
+    reset_model_usage,
+)
 
 
 class RateLimitedResponse:
@@ -33,6 +41,14 @@ def test_provider_error_detail_extracts_api_message():
     )
 
     assert OpenRouterGateway._provider_error_detail(response) == "Rate limit exceeded: 429"
+
+
+def test_model_usage_estimates_cost_only_with_tokens_and_both_rates():
+    usage = ModelUsageTotals(prompt_tokens=1_200, completion_tokens=800)
+
+    assert usage.estimate_cost_usd(2.0, 8.0) == pytest.approx(0.0088)
+    assert usage.estimate_cost_usd(2.0, None) is None
+    assert ModelUsageTotals(prompt_tokens=1_200).estimate_cost_usd(2.0, 8.0) is None
 
 
 def test_make_gateway_builds_gemini_gateway():
@@ -71,3 +87,143 @@ async def test_openrouter_gateway_turns_429_into_actionable_provider_error(monke
     assert "check OpenRouter usage" in str(error.value)
     assert "Rate limit exceeded" in str(error.value)
     assert "secret-test-key" not in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_openrouter_gateway_records_provider_reported_usage(monkeypatch):
+    class UsageResponse:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {
+                    "prompt_tokens": 23,
+                    "completion_tokens": 7,
+                    "total_tokens": 30,
+                    "cost": 0.00012,
+                },
+            }
+
+    class UsageClient(RateLimitedClient):
+        async def post(self, *args, **kwargs):
+            return UsageResponse()
+
+    monkeypatch.setattr(
+        "dynamic_agents.models.gateway.httpx.AsyncClient",
+        lambda **kwargs: UsageClient(),
+    )
+    gateway = OpenRouterGateway("test-key", "https://openrouter.ai/api/v1")
+    profile = ModelProfile(
+        profile_id="reasoning",
+        provider="openrouter",
+        model="test/model",
+        capabilities=[],
+    )
+    usage = ModelUsageTotals()
+    token = activate_model_usage(usage)
+    try:
+        response = await gateway.generate("hi", profile=profile)
+    finally:
+        reset_model_usage(token)
+
+    assert response == "ok"
+    assert usage.provider_response_calls == 1
+    assert usage.reported_token_calls == 1
+    assert (usage.prompt_tokens, usage.completion_tokens, usage.total_tokens) == (23, 7, 30)
+    assert usage.reported_cost_calls == 1
+    assert usage.reported_cost_usd == 0.00012
+
+
+@pytest.mark.asyncio
+async def test_structured_response_repair_preserves_provider_rate_limit(monkeypatch):
+    gateway = OpenRouterGateway("test-key", "https://openrouter.ai/api/v1")
+    profile = ModelProfile(
+        profile_id="reasoning",
+        provider="openrouter",
+        model="test/model",
+        capabilities=[],
+    )
+    calls = 0
+
+    async def response_then_rate_limit(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return "not valid JSON"
+        raise ModelProviderError("OpenRouter rate limit reached. Wait and retry.", status_code=429)
+
+    monkeypatch.setattr(gateway, "generate", response_then_rate_limit)
+
+    with pytest.raises(ModelProviderError, match="rate limit") as error:
+        await gateway.generate_structured(
+            "reply", profile=profile, output_type=ConversationReply
+        )
+
+    assert error.value.status_code == 429
+    assert calls == 2
+
+
+@pytest.mark.asyncio
+async def test_gemini_research_returns_grounded_answer_and_https_sources(monkeypatch):
+    captured = {}
+    payload = {
+        "steps": [
+            {
+                "type": "google_search_call",
+                "arguments": {"queries": ["market trend"]},
+            },
+            {
+                "type": "model_output",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "Demand is growing.",
+                        "annotations": [
+                            {
+                                "type": "url_citation",
+                                "title": "Example report",
+                                "url": "https://example.com/report",
+                            },
+                            {
+                                "type": "url_citation",
+                                "title": "Unsafe",
+                                "url": "http://example.com/unsafe",
+                            },
+                        ],
+                    }
+                ],
+            },
+        ]
+    }
+
+    class ResearchClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc_info):
+            return None
+
+        async def post(self, url, *, headers, json):
+            captured.update(url=url, headers=headers, body=json)
+            return httpx.Response(
+                200,
+                json=payload,
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(
+        "dynamic_agents.models.gateway.httpx.AsyncClient",
+        lambda **kwargs: ResearchClient(),
+    )
+    gateway = GeminiGateway("test-key", model="gemini-flash-lite-latest")
+
+    result = await gateway.research("Research market demand.")
+
+    assert result == {
+        "answer": "Demand is growing.",
+        "sources": [{"title": "Example report", "url": "https://example.com/report"}],
+    }
+    assert captured["headers"]["x-goog-api-key"] == "test-key"
+    assert captured["body"]["tools"] == [{"type": "google_search"}]

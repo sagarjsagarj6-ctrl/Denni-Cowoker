@@ -6,39 +6,46 @@ import {
   BookOpen, 
   RefreshCw
 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, COMPANY_SCOPE_ID } from '../api/client';
 
-export default function DocumentPanel() {
+export default function DocumentPanel({
+  companyId = COMPANY_SCOPE_ID,
+  onCompanyIdChange = () => {},
+}) {
   const [documents, setDocuments] = useState([]);
   const [totalChunks, setTotalChunks] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [refreshSequence, setRefreshSequence] = useState(0);
   const [uploading, setUploading] = useState(false);
-  const [companyId, setCompanyId] = useState('Apex-Mobility');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
   const fileInputRef = useRef(null);
 
-  const loadDocuments = async () => {
+  const loadDocuments = () => {
     setLoading(true);
-    await fetchDocuments();
-  };
-
-  const fetchDocuments = async () => {
-    try {
-      const res = await api.getKnowledgeDocuments();
-      setDocuments(res.documents || []);
-      setTotalChunks(res.total_chunks || 0);
-    } catch (err) {
-      console.error('Failed to load knowledge documents:', err);
-    } finally {
-      setLoading(false);
-    }
+    setRefreshSequence((current) => current + 1);
   };
 
   useEffect(() => {
+    let active = true;
+    const fetchDocuments = async () => {
+      try {
+        const res = await api.getKnowledgeDocuments(companyId || null);
+        if (!active) return;
+        setDocuments(res.documents || []);
+        setTotalChunks(res.total_chunks || 0);
+      } catch (err) {
+        if (active) console.error('Failed to load knowledge documents:', err);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
     fetchDocuments();
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [companyId, refreshSequence]);
 
   const handleFileUpload = async (event) => {
     const files = Array.from(event.target.files || []);
@@ -49,7 +56,7 @@ export default function DocumentPanel() {
       for (const file of files) {
         await api.uploadKnowledgeDoc(file, companyId);
       }
-      await loadDocuments();
+      loadDocuments();
     } catch (err) {
       alert(`Knowledge document upload failed: ${err.message}`);
     } finally {
@@ -107,7 +114,8 @@ export default function DocumentPanel() {
             <input
               type="text"
               value={companyId}
-              onChange={(e) => setCompanyId(e.target.value)}
+              maxLength={160}
+      onChange={(e) => onCompanyIdChange(e.target.value)}
               className="form-input"
               placeholder="e.g. Apex-Mobility"
             />

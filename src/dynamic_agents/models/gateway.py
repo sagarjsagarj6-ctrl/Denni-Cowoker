@@ -1,22 +1,125 @@
-"""Provider-independent model gateway with hosted and local provider support."""
+"""Provider-independent model gateway for hosted providers."""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import json
+import math
 import re
 import time
-from dataclasses import dataclass, field
+from contextvars import ContextVar, Token
+from dataclasses import dataclass
 from typing import Protocol, TypeVar
 
 import httpx
 from pydantic import BaseModel
 
 from dynamic_agents.core.errors import ConfigurationError, ModelProviderError
+from dynamic_agents.models.capabilities import CapabilityRequirementSet
 from dynamic_agents.models.domain import ModelProfile
 
 T = TypeVar("T", bound=BaseModel)
+
+
+@dataclass(slots=True)
+class ModelUsageTotals:
+    """Provider-reported usage observed inside one orchestration run."""
+
+    provider_response_calls: int = 0
+    reported_token_calls: int = 0
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+    reported_cost_calls: int = 0
+    reported_cost_usd: float | None = None
+
+    def merge(self, other: ModelUsageTotals) -> None:
+        """Add usage isolated to one concurrent task back into its parent run."""
+        self.provider_response_calls += other.provider_response_calls
+        self.reported_token_calls += other.reported_token_calls
+        for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            value = getattr(other, name)
+            if value is not None:
+                setattr(self, name, (getattr(self, name) or 0) + value)
+        self.reported_cost_calls += other.reported_cost_calls
+        if other.reported_cost_usd is not None:
+            self.reported_cost_usd = (self.reported_cost_usd or 0.0) + other.reported_cost_usd
+
+    def estimate_cost_usd(
+        self,
+        input_rate_per_million_usd: float | None,
+        output_rate_per_million_usd: float | None,
+    ) -> float | None:
+        """Estimate cost only when both provider token totals and operator rates exist."""
+        if (
+            self.prompt_tokens is None
+            or self.completion_tokens is None
+            or input_rate_per_million_usd is None
+            or output_rate_per_million_usd is None
+        ):
+            return None
+        return (
+            self.prompt_tokens * input_rate_per_million_usd
+            + self.completion_tokens * output_rate_per_million_usd
+        ) / 1_000_000
+
+    @staticmethod
+    def _token_value(usage: dict[str, object], *keys: str) -> int | None:
+        for key in keys:
+            value = usage.get(key)
+            if type(value) is int and value >= 0:
+                return value
+        return None
+
+    def record_response(self, body: dict[str, object]) -> None:
+        self.provider_response_calls += 1
+        usage = body.get("usage")
+        if not isinstance(usage, dict):
+            usage = body.get("usageMetadata")
+        if not isinstance(usage, dict):
+            return
+
+        prompt = self._token_value(usage, "prompt_tokens", "input_tokens", "promptTokenCount")
+        completion = self._token_value(
+            usage, "completion_tokens", "output_tokens", "candidatesTokenCount"
+        )
+        total = self._token_value(usage, "total_tokens", "totalTokenCount")
+        reported_tokens = False
+        for name, value in (
+            ("prompt_tokens", prompt),
+            ("completion_tokens", completion),
+            ("total_tokens", total),
+        ):
+            if value is None:
+                continue
+            reported_tokens = True
+            current = getattr(self, name)
+            setattr(self, name, (current or 0) + value)
+        if reported_tokens:
+            self.reported_token_calls += 1
+
+        cost_value = usage.get("cost")
+        if isinstance(cost_value, (int, float)) and not isinstance(cost_value, bool):
+            cost = float(cost_value)
+            if math.isfinite(cost) and cost >= 0:
+                self.reported_cost_calls += 1
+                self.reported_cost_usd = (self.reported_cost_usd or 0.0) + cost
+
+
+_active_model_usage: ContextVar[ModelUsageTotals | None] = ContextVar(
+    "dynamic_agents_model_usage", default=None
+)
+
+
+def activate_model_usage(usage: ModelUsageTotals) -> Token[ModelUsageTotals | None]:
+    """Collect actual provider response usage in the current async context."""
+    return _active_model_usage.set(usage)
+
+
+def reset_model_usage(token: Token[ModelUsageTotals | None]) -> None:
+    """Restore the parent async context after an orchestration run."""
+    _active_model_usage.reset(token)
 
 #: Default online model. Kept in one place so every call site stays consistent.
 DEFAULT_OPENROUTER_MODEL = "google/gemma-4-31b-it:free"
@@ -24,11 +127,8 @@ DEFAULT_OPENROUTER_MODEL = "google/gemma-4-31b-it:free"
 #: Zero-config free router: OpenRouter picks any currently available free model.
 FREE_ROUTER_MODEL = "openrouter/free"
 
-#: Default local model for the free, fully offline Ollama provider.
-DEFAULT_OLLAMA_MODEL = "qwen2.5:7b"
-
 #: Default hosted Google Gemini model.
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"
 GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 
 #: OpenRouter allows 20 free-model requests per minute. Pacing slightly below
@@ -123,6 +223,26 @@ class DeterministicGateway:
     async def generate_structured(
         self, prompt: str, *, profile: ModelProfile, output_type: type[T], system: str = ""
     ) -> T:
+        if output_type is CapabilityRequirementSet:
+            return output_type.model_validate(
+                {
+                    "requirements": [
+                        {
+                            "requirement_id": "req_general_analysis",
+                            "capability": {
+                                "key": "general_analysis",
+                                "description": "Analyze the task and its supplied evidence",
+                            },
+                            "mandatory": True,
+                            "expected_outputs": ["Concise findings and recommended next steps"],
+                            "verification_requirements": [
+                                "cite supplied evidence",
+                                "identify uncertainty",
+                            ],
+                        }
+                    ]
+                }
+            )
         return output_type.model_validate({})
 
     async def embed(self, text: str) -> list[float]:
@@ -145,7 +265,7 @@ class _RateLimiter:
         self._lock = asyncio.Lock()
         self._next_slot = 0.0
 
-    async def __aenter__(self) -> "_RateLimiter":
+    async def __aenter__(self) -> _RateLimiter:
         await self._semaphore.acquire()
         if self._min_interval:
             async with self._lock:
@@ -307,7 +427,11 @@ class _HTTPGateway:
             body = dict(payload)
             body["model"] = candidate
             try:
-                return await self._post_with_retries(client, url, body)
+                response_body = await self._post_with_retries(client, url, body)
+                usage = _active_model_usage.get()
+                if usage is not None:
+                    usage.record_response(response_body)
+                return response_body
             except ModelProviderError as exc:
                 last_error = exc
                 if exc.status_code == 429 and index + 1 < len(candidates):
@@ -408,7 +532,7 @@ class _HTTPGateway:
                 f"{self.provider_label} model is temporarily rate-limited upstream by its host "
                 "provider (shared free pool). This is not an account-quota problem, so waiting a "
                 f"little or switching model is the fix: {self.usage_hint}, pick another model in "
-                "Setup & API Keys, or run locally with Ollama."
+                "Setup & API Keys, or switch to another hosted provider."
             )
         if provider_error and provider_error.provider_name:
             return (
@@ -498,6 +622,8 @@ class _HTTPGateway:
                 system=system,
             )
             return output_type.model_validate_json(extract_json_payload(repaired_raw))
+        except ModelProviderError:
+            raise
         except Exception:
             return None
 
@@ -567,6 +693,7 @@ class GeminiGateway(_HTTPGateway):
         self,
         api_key: str,
         *,
+        model: str = DEFAULT_GEMINI_MODEL,
         timeout: float = 120.0,
         max_attempts: int = 3,
         backoff_base: float = 0.6,
@@ -575,6 +702,7 @@ class GeminiGateway(_HTTPGateway):
     ) -> None:
         if not api_key:
             raise ConfigurationError("Google Gemini API key is not configured")
+        self._configured_model = model
         super().__init__(
             base_url=GEMINI_OPENAI_BASE_URL,
             api_key=api_key,
@@ -585,38 +713,85 @@ class GeminiGateway(_HTTPGateway):
             max_concurrent_calls=max_concurrent_calls,
         )
 
+    async def research(self, prompt: str) -> dict[str, object]:
+        """Run Google Search grounding and return the answer with verified URL citations."""
+        url = "https://generativelanguage.googleapis.com/v1beta/interactions"
+        body = {
+            "model": self._model_for_grounding,
+            "input": prompt,
+            "tools": [{"type": "google_search"}],
+        }
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=15.0)) as client:
+                response = await client.post(
+                    url,
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-goog-api-key": self._api_key or "",
+                    },
+                    json=body,
+                )
+        except httpx.HTTPError as exc:
+            raise ModelProviderError(
+                f"Google Gemini web research request failed: {type(exc).__name__}",
+                status_code=502,
+            ) from exc
 
-class OllamaGateway(_HTTPGateway):
-    """Local Ollama adapter for fully free, offline inference.
+        if response.is_error:
+            detail = self._provider_error_detail(response)
+            raise ModelProviderError(
+                self._error_message(response.status_code, detail),
+                status_code=response.status_code,
+            )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise ModelProviderError(
+                "Google Gemini returned a non-JSON web research response", status_code=502
+            ) from exc
+        if not isinstance(payload, dict):
+            raise ModelProviderError(
+                "Google Gemini returned an unexpected web research response",
+                status_code=502,
+            )
 
-    Ollama exposes an OpenAI-compatible surface at ``/v1`` and needs no API
-    key, which makes it the cheapest way to run this platform. Local serving
-    has no published request ceiling, so requests are not paced.
-    """
+        answer_parts: list[str] = []
+        sources: list[dict[str, str]] = []
+        for step in payload.get("steps", []):
+            if not isinstance(step, dict) or step.get("type") != "model_output":
+                continue
+            for block in step.get("content", []):
+                if not isinstance(block, dict) or block.get("type") != "text":
+                    continue
+                text = block.get("text")
+                if isinstance(text, str):
+                    answer_parts.append(text)
+                for annotation in block.get("annotations", []):
+                    if not isinstance(annotation, dict) or annotation.get("type") != "url_citation":
+                        continue
+                    source_url = annotation.get("url")
+                    title = annotation.get("title")
+                    if (
+                        isinstance(source_url, str)
+                        and source_url.startswith("https://")
+                        and isinstance(title, str)
+                    ):
+                        source = {"title": title[:300], "url": source_url[:2000]}
+                        if source not in sources:
+                            sources.append(source)
 
-    provider_label = "Ollama"
-    usage_hint = "check that the Ollama server is running and the model is loaded"
-    model_missing_hint = "run 'ollama pull <model>' in a terminal, then pick that model"
+        answer = "\n\n".join(part.strip() for part in answer_parts if part.strip())
+        if not answer:
+            answer = payload.get("output_text", "")
+        if not isinstance(answer, str) or not answer.strip():
+            raise ModelProviderError(
+                "Google Gemini web research returned no answer", status_code=502
+            )
+        return {"answer": answer[:20_000], "sources": sources[:30]}
 
-    def __init__(
-        self,
-        base_url: str,
-        *,
-        timeout: float = 300.0,
-        max_attempts: int = 3,
-        backoff_base: float = 0.6,
-        rate_limit_rpm: int = 0,
-        max_concurrent_calls: int = DEFAULT_MAX_CONCURRENT_CALLS,
-    ) -> None:
-        super().__init__(
-            base_url=f"{base_url.rstrip('/')}/v1",
-            api_key="ollama",
-            timeout=timeout,
-            max_attempts=max_attempts,
-            backoff_base=backoff_base,
-            rate_limit_rpm=rate_limit_rpm,
-            max_concurrent_calls=max_concurrent_calls,
-        )
+    @property
+    def _model_for_grounding(self) -> str:
+        return self._configured_model.removeprefix("models/")
 
 
 def make_gateway(
@@ -626,7 +801,6 @@ def make_gateway(
     google_api_key: str | None = None,
     base_url: str,
     model: str | None,
-    ollama_base_url: str | None = None,
     fallback_models: tuple[str, ...] = (),
     rate_limit_rpm: int = DEFAULT_RATE_LIMIT_RPM,
     max_concurrent_calls: int = DEFAULT_MAX_CONCURRENT_CALLS,
@@ -648,16 +822,11 @@ def make_gateway(
             raise ConfigurationError("Google Gemini requires GOOGLE_API_KEY and GOOGLE_MODEL")
         return GeminiGateway(
             api_key=google_api_key,
-            max_concurrent_calls=max_concurrent_calls,
-        )
-    if name == "ollama":
-        base = ollama_base_url or "http://localhost:11434"
-        return OllamaGateway(
-            base_url=base,
+            model=model,
             max_concurrent_calls=max_concurrent_calls,
         )
     raise ConfigurationError(
-        f"Provider {provider!r} is not available; use 'openrouter', 'gemini', or 'ollama'."
+        f"Provider {provider!r} is not available; use 'openrouter' or 'gemini'."
     )
 
 

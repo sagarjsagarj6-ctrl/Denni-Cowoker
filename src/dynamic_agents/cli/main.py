@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 
 import typer
-import uvicorn
 from rich.console import Console
 from rich.table import Table
 
@@ -164,6 +163,12 @@ def ingest(directory: Path, company_id: str | None = None) -> None:
 @app.command()
 def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
     """Start the FastAPI server."""
+    try:
+        import uvicorn
+    except ImportError as exc:
+        raise typer.BadParameter(
+            "Install the web extra to run the API: pip install dynamic-agents[web]"
+        ) from exc
     uvicorn.run("dynamic_agents.api.app:app", host=host, port=port, reload=True)
 
 

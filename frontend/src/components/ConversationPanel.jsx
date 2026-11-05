@@ -9,27 +9,69 @@ import {
   CheckCircle2, 
   ShieldAlert, 
   FileCheck, 
-  RotateCcw
+  RotateCcw,
+  MessageCircle,
+  Workflow,
+  BookOpen,
 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, COMPANY_SCOPE_ID } from '../api/client';
+
+const DEMO_CASES = [
+  {
+    id: 'incident-triage',
+    label: 'Software incident',
+    prompt: `Triage this software incident. Diagnose likely causes from the supplied log excerpt, separate observed facts from hypotheses, and recommend safe next checks. Do not claim to change or deploy code.\n\nLog excerpt:\n2026-10-29T09:14:02Z ERROR checkout-api request_id=7f2a inventory reservation timed out after 3000ms\n2026-10-29T09:14:05Z WARN checkout-api retry request_id=7f2a attempt=2\n2026-10-29T09:14:08Z ERROR checkout-api request_id=7f2a payment authorization was not started\n2026-10-29T09:14:10Z INFO inventory-api pool_active=50 pool_max=50 queue_depth=184`,
+  },
+  {
+    id: 'current-security-research',
+    label: 'Current security research',
+    requiresInternet: true,
+    prompt: 'Research the current support status and latest official security advisories for Python 3.12. Use official Python sources and authoritative vulnerability advisories, include publication dates and links, and clearly distinguish confirmed facts from recommendations.',
+  },
+  {
+    id: 'financial-analysis',
+    label: 'Revenue and margin',
+    prompt: `Analyze this sample monthly operating data. Calculate total revenue, total cost, gross profit, gross margin, and the change in gross margin between months. Use the assigned calculator tool to verify the arithmetic. Show the formula and state that these are illustrative figures.\n\nMonth,Revenue,Cost\nJanuary,120000,78000\nFebruary,135000,85000\nMarch,128000,80600`,
+  },
+];
 
 export default function ConversationPanel({ 
   messages, 
   setMessages, 
+  onClearHistory,
+  activeRun,
+  runProgress,
   setActiveRun, 
   onRunStart, 
+  onProgressUpdate,
   isWorkflowLoading, 
   availableCases,
-  onOpenWorkflow 
+  onOpenWorkflow,
+  workspaceMode = 'chat',
+  onWorkspaceModeChange,
+  companyId = COMPANY_SCOPE_ID,
 }) {
   const [inputText, setInputText] = useState('');
+  const [orchestrationMode, setOrchestrationMode] = useState('supervisor');
   const [attachments, setAttachments] = useState([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
   const [isConversationLoading, setIsConversationLoading] = useState(false);
+  const [isAmendingRun, setIsAmendingRun] = useState(false);
   const [resumeContext, setResumeContext] = useState(null);
+  const [pendingResearch, setPendingResearch] = useState(null);
+  const [internetApproved, setInternetApproved] = useState(
+    () => window.sessionStorage.getItem('denni-internet-approved') === 'true'
+  );
+  const [researchApprovalRequired, setResearchApprovalRequired] = useState(false);
+  const [demoTaskReady, setDemoTaskReady] = useState(false);
   const fileInputRef = useRef(null);
   const imageInputRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const activeRunId = runProgress?.run_id || activeRun?.run?.run_id;
+  const activeRunStatus = runProgress?.status || activeRun?.run?.status;
+  const canAmendActiveRun = Boolean(
+    activeRunId && ['accepted', 'planning', 'executing', 'paused'].includes(activeRunStatus)
+  );
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -68,13 +110,235 @@ export default function ConversationPanel({
     setAttachments((prev) => prev.filter((_, i) => i !== index));
   };
 
-  // Talk through a request first, then start the review once its objective is clear.
+  const runTask = async ({
+    taskText,
+    filePaths,
+    internetRequired = false,
+    internetConsent = internetApproved,
+    conversationContext = '',
+    selectedOrchestrationMode = orchestrationMode,
+    retryRunContext = null,
+  }) => {
+    const webResearch = retryRunContext
+      ? retryRunContext.web_research
+      : internetRequired
+        ? await api.research(taskText, internetConsent)
+        : null;
+    const requestCompanyId = retryRunContext ? retryRunContext.company_id : companyId;
+    const requestConversationContext = retryRunContext
+      ? retryRunContext.conversation_context
+      : conversationContext;
+    const requestInternetConsent = retryRunContext
+      ? retryRunContext.internet_consent
+      : internetConsent;
+
+    if (webResearch && !retryRunContext) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `research_${Date.now()}`,
+          sender: 'assistant',
+          text: webResearch.answer,
+          sources: webResearch.sources || [],
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+    }
+
+    const runId = retryRunContext?.run_id
+      || `run_${window.crypto.randomUUID().replaceAll('-', '')}`;
+    onRunStart(taskText, filePaths, runId);
+    let pollProgress = true;
+    let pollTimer = null;
+    let retryStarted = !retryRunContext;
+    const refreshProgress = async () => {
+      try {
+        const current = await api.getRun(runId);
+        onProgressUpdate(current);
+        if (retryRunContext && (
+          current.run.status !== 'failed'
+          || current.run.progress.length > retryRunContext.progress_count
+        )) {
+          retryStarted = true;
+        }
+        if (['completed', 'failed', 'cancelled'].includes(current.run.status)) {
+          if (!retryRunContext || retryStarted) {
+            pollProgress = false;
+            return;
+          }
+        }
+      } catch (error) {
+        // The first read can race the run record creation; keep polling for it.
+        if (error.status !== 404) {
+          console.warn('Could not refresh live case progress:', error);
+        }
+      }
+      if (pollProgress) pollTimer = window.setTimeout(refreshProgress, 500);
+    };
+
+    const runRequest = retryRunContext
+      ? api.retryFailedRun(retryRunContext.run_id, {
+          new_request: retryRunContext.request_text,
+          files: retryRunContext.files,
+          company_id: requestCompanyId,
+          conversation_context: requestConversationContext,
+          internet_consent: requestInternetConsent,
+          web_research: webResearch,
+        })
+      : resumeContext
+      ? api.resumeRun(resumeContext.runId, {
+          run_id: runId,
+          resume_token: resumeContext.token,
+          new_request: taskText,
+          files: filePaths,
+          company_id: requestCompanyId,
+          conversation_context: requestConversationContext,
+        })
+      : api.createRun({
+          run_id: runId,
+          text: taskText,
+          files: filePaths,
+          company_id: requestCompanyId,
+          conversation_context: conversationContext,
+          orchestration_mode: selectedOrchestrationMode,
+          internet_consent: requestInternetConsent,
+          web_research: webResearch,
+        });
+
+    void refreshProgress();
+    let response;
+    try {
+      response = await runRequest;
+    } finally {
+      pollProgress = false;
+      window.clearTimeout(pollTimer);
+    }
+
+    const runRecord = response.run;
+    const token = response.resume_token;
+    setResumeContext(null);
+
+    const agentMsg = {
+      id: runRecord.run_id,
+      sender: 'agent',
+      run: runRecord,
+      team: response.team,
+      snapshot: response.snapshot,
+      resume_token: token,
+      retry_context: {
+        run_id: runRecord.run_id,
+        request_text: taskText,
+        files: [...filePaths],
+        company_id: requestCompanyId,
+        conversation_context: requestConversationContext,
+        internet_consent: requestInternetConsent,
+        web_research: webResearch,
+        progress_count: runRecord.progress.length,
+      },
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    setMessages((previous) => retryRunContext
+      ? previous.map((message) => (
+          message.id === retryRunContext.run_id ? agentMsg : message
+        ))
+      : [...previous, agentMsg]);
+    setActiveRun({
+      run: runRecord,
+      team: response.team,
+      snapshot: response.snapshot,
+      resume_token: token,
+    });
+  };
+
+  const approveInternet = async () => {
+    if (!pendingResearch) return;
+    const pending = pendingResearch;
+    setPendingResearch(null);
+    window.sessionStorage.setItem('denni-internet-approved', 'true');
+    setInternetApproved(true);
+    setIsConversationLoading(true);
+    try {
+      await runTask({ ...pending, internetRequired: true, internetConsent: true });
+    } catch (err) {
+      setActiveRun(null);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err_${Date.now()}`,
+          sender: 'error',
+          text: `I couldn't complete the research: ${err.message}`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+    } finally {
+      setIsConversationLoading(false);
+    }
+  };
+
+  const continueWithoutInternet = async () => {
+    if (!pendingResearch) return;
+    const pending = pendingResearch;
+    setPendingResearch(null);
+    setIsConversationLoading(true);
+    try {
+      await runTask(pending);
+    } catch (err) {
+      setActiveRun(null);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err_${Date.now()}`,
+          sender: 'error',
+          text: `I couldn't continue: ${err.message}`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+    } finally {
+      setIsConversationLoading(false);
+    }
+  };
+
+  // Clarify requests before running a multi-agent task; only search after consent.
   const handleSubmit = async (e) => {
     e?.preventDefault();
+    if (canAmendActiveRun) {
+      if (!inputText.trim() || isAmendingRun) return;
+      const amendment = inputText.trim();
+      const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      setInputText('');
+      setIsAmendingRun(true);
+      setMessages((prev) => [...prev, {
+        id: `usr_update_${Date.now()}`,
+        sender: 'user',
+        text: amendment,
+        timestamp,
+      }]);
+      try {
+        await api.updateRunRequirements(activeRunId, amendment);
+        setMessages((prev) => [...prev, {
+          id: `assistant_update_${Date.now()}`,
+          sender: 'assistant',
+          text: 'Requirement update queued. The Master Agent will replan at the next safe task boundary and keep completed work that is still valid.',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        }]);
+      } catch (error) {
+        setMessages((prev) => [...prev, {
+          id: `err_update_${Date.now()}`,
+          sender: 'error',
+          text: `I couldn't queue that update: ${error.message}`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        }]);
+      } finally {
+        setIsAmendingRun(false);
+      }
+      return;
+    }
     if (
       (!inputText.trim() && attachments.length === 0) ||
       isWorkflowLoading ||
-      isConversationLoading
+      isConversationLoading ||
+      pendingResearch
     ) return;
 
     const userText = inputText.trim() || 'Analyze attached evidence and provide cross-functional recommendation.';
@@ -94,6 +358,29 @@ export default function ConversationPanel({
 
     try {
       let taskText = userText;
+      let internetRequired = false;
+      const conversationContext = messages
+        .filter((message) => ['user', 'assistant'].includes(message.sender) && message.text)
+        .slice(-12)
+        .map((message) => `${message.sender === 'user' ? 'User' : 'Assistant'}: ${message.text}`)
+        .join('\n')
+        .slice(-16_000);
+      if (demoTaskReady) {
+        setDemoTaskReady(false);
+        if (researchApprovalRequired) {
+          setPendingResearch({
+            taskText: userText,
+            filePaths,
+            conversationContext,
+            requiresCurrentSources: true,
+          });
+          setResearchApprovalRequired(false);
+          return;
+        }
+        setResearchApprovalRequired(false);
+        await runTask({ taskText: userText, filePaths, conversationContext });
+        return;
+      }
       const shouldStartWorkflowDirectly =
         filePaths.length > 0 || Boolean(resumeContext) || userText.length > 8_000;
 
@@ -102,66 +389,62 @@ export default function ConversationPanel({
         const conversationHistory = [
           ...messages
             .filter((message) => ['user', 'assistant'].includes(message.sender) && message.text)
-            .slice(-19)
+            .slice(-99)
             .map((message) => ({
               role: message.sender,
               content: message.text,
             })),
           { role: 'user', content: userText },
         ];
-        const intake = await api.respondToConversation(conversationHistory);
+        let totalChars = 0;
+        const boundedHistory = conversationHistory.reverse().filter((turn) => {
+          if (turn.content.length > 8_000 || totalChars + turn.content.length > 40_000) {
+            return false;
+          }
+          totalChars += turn.content.length;
+          return true;
+        }).reverse();
+        const intake = await api.respondToConversation(
+          boundedHistory,
+          internetApproved,
+          companyId
+        );
 
         if (intake.message) {
+          const replyText = intake.action === 'process' && workspaceMode === 'chat'
+            ? `${intake.message}\n\nI’m ready to run this with the specialist team. Switch to Dynamic mode when you’re ready.`
+            : intake.message;
           setMessages((prev) => [
             ...prev,
             {
               id: `assistant_${Date.now()}`,
               sender: 'assistant',
-              text: intake.message,
+              text: replyText,
               timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             },
           ]);
         }
 
+        if (intake.internet_required && !internetApproved) {
+          setPendingResearch({
+            taskText: intake.task?.trim() || userText,
+            filePaths,
+            conversationContext,
+          });
+          return;
+        }
+
         if (intake.action === 'reply') return;
+        if (workspaceMode === 'chat') return;
         taskText = intake.task?.trim() || userText;
+        internetRequired = intake.internet_required;
       }
 
-      // Signal parent only after the user has provided enough detail to process the task.
-      onRunStart(taskText, filePaths);
-
-      const response = resumeContext
-        ? await api.resumeRun(resumeContext.runId, {
-            resume_token: resumeContext.token,
-            new_request: taskText,
-            files: filePaths,
-          })
-        : await api.createRun({
-            text: taskText,
-            files: filePaths,
-            company_id: 'Apex-Mobility',
-          });
-
-      const runRecord = response.run;
-      const token = response.resume_token;
-      setResumeContext(null);
-
-      const agentMsg = {
-        id: runRecord.run_id,
-        sender: 'agent',
-        run: runRecord,
-        team: response.team,
-        snapshot: response.snapshot,
-        resume_token: token,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      };
-
-      setMessages((prev) => [...prev, agentMsg]);
-      setActiveRun({
-        run: runRecord,
-        team: response.team,
-        snapshot: response.snapshot,
-        resume_token: token,
+      await runTask({
+        taskText,
+        filePaths,
+        internetRequired,
+        conversationContext,
       });
     } catch (err) {
       setActiveRun(null);
@@ -179,6 +462,8 @@ export default function ConversationPanel({
 
   // Load preset sample case
   const handleLoadCase = async (caseId) => {
+    setDemoTaskReady(false);
+    setResearchApprovalRequired(false);
     try {
       const caseData = await api.getCase(caseId);
       setInputText(caseData.prompt);
@@ -199,13 +484,92 @@ export default function ConversationPanel({
     }
   };
 
+  const handleLoadDemo = (demo) => {
+    setInputText(demo.prompt);
+    setAttachments([]);
+    setResumeContext(null);
+    setResearchApprovalRequired(Boolean(demo.requiresInternet));
+    setDemoTaskReady(true);
+    onWorkspaceModeChange?.('dynamic');
+  };
+
   const handleResumeClick = (runId, token) => {
     setResumeContext({ runId, token });
     setInputText(`Follow-up inquiry on previous verification gates: `);
   };
 
+  const handleRetryFailed = async (retryRunContext) => {
+    setResumeContext(null);
+    setIsConversationLoading(true);
+    try {
+      await runTask({
+        taskText: retryRunContext.request_text,
+        filePaths: retryRunContext.files,
+        internetConsent: retryRunContext.internet_consent,
+        conversationContext: retryRunContext.conversation_context,
+        retryRunContext,
+      });
+    } catch (error) {
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: `retry_error_${Date.now()}`,
+          sender: 'error',
+          text: `I couldn't retry the failed tasks: ${error.message}`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+    } finally {
+      setIsConversationLoading(false);
+    }
+  };
+
   return (
     <div className="chat-container">
+      <div className="workspace-mode-bar">
+        <div className="workspace-mode-controls" role="group" aria-label="Workspace mode">
+          <button
+            type="button"
+            className={`workspace-mode-button ${workspaceMode === 'chat' ? 'active' : ''}`}
+            aria-pressed={workspaceMode === 'chat'}
+            disabled={isWorkflowLoading || isConversationLoading}
+            onClick={() => onWorkspaceModeChange?.('chat')}
+          >
+            <MessageCircle size={15} /> Chat Mode
+          </button>
+          <button
+            type="button"
+            className={`workspace-mode-button ${workspaceMode === 'dynamic' ? 'active' : ''}`}
+            aria-pressed={workspaceMode === 'dynamic'}
+            disabled={isWorkflowLoading || isConversationLoading}
+            onClick={() => onWorkspaceModeChange?.('dynamic')}
+          >
+            <Workflow size={15} /> Dynamic Mode
+          </button>
+        </div>
+        <p className="workspace-mode-description">
+          {workspaceMode === 'chat'
+            ? 'Talk through a request; switch to Dynamic to run the specialist team.'
+            : 'Send work to one capable agent or a supervisor led specialist team.'}
+        </p>
+        {workspaceMode === 'dynamic' && (
+          <label className="execution-mode-picker">
+            <span>Execution</span>
+            <select
+              aria-label="Dynamic execution mode"
+              value={orchestrationMode}
+              disabled={isWorkflowLoading || isConversationLoading}
+              onChange={(event) => setOrchestrationMode(event.target.value)}
+            >
+              <option value="supervisor">Supervisor team</option>
+              <option value="single_agent">Single agent</option>
+            </select>
+          </label>
+        )}
+        <span className="shared-rag-badge" title={`Both modes use the ${companyId || 'shared'} company knowledge scope`}>
+          <BookOpen size={13} /> Shared RAG
+        </span>
+      </div>
       {/* Messages Feed */}
       <div className="chat-messages">
         {messages.length === 0 && (
@@ -267,6 +631,20 @@ export default function ConversationPanel({
               {msg.sender === 'assistant' && (
                 <div className="assistant-bubble-content">
                   <div>{msg.text}</div>
+                  {msg.sources?.length > 0 && (
+                    <div style={{ marginTop: 10, fontSize: 12 }}>
+                      <strong>Web sources</strong>
+                      <ul style={{ paddingLeft: 18, marginTop: 4 }}>
+                        {msg.sources.map((source) => (
+                          <li key={source.url}>
+                            <a href={source.url} target="_blank" rel="noreferrer">
+                              {source.title || source.url}
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   <div className="assistant-message-time">{msg.timestamp}</div>
                 </div>
               )}
@@ -369,6 +747,20 @@ export default function ConversationPanel({
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      {msg.run.status === 'failed'
+                        && msg.run.team_id
+                        && msg.run.input_fingerprint
+                        && msg.retry_context
+                        && (
+                          <button
+                            className="tool-action-btn"
+                            onClick={() => void handleRetryFailed(msg.retry_context)}
+                            disabled={isWorkflowLoading || isConversationLoading}
+                            title="Retry failed and incomplete tasks while reusing only fingerprint-matched successful checkpoints"
+                          >
+                            <RotateCcw size={12} /> Retry Failed Tasks
+                          </button>
+                        )}
                       {msg.resume_token && (
                         <button
                           className="tool-action-btn"
@@ -409,6 +801,35 @@ export default function ConversationPanel({
           </div>
         ))}
 
+        {pendingResearch && (
+          <div
+            role="group"
+            aria-label="Internet research permission"
+            style={{
+              margin: '0 52px',
+              padding: 16,
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 12,
+              background: 'var(--bg-card)',
+            }}
+          >
+            <div style={{ fontWeight: 600 }}>This task would benefit from current web research.</div>
+            <p style={{ margin: '6px 0 12px', color: 'var(--text-secondary)', fontSize: 12 }}>
+              {pendingResearch.requiresCurrentSources
+                ? 'This example needs up-to-date sources. Allow Google Search for this browser session? No search happens unless you approve.'
+                : 'Allow Google Search for this browser session? No web search happens unless you approve.'}
+            </p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button className="tool-action-btn" onClick={approveInternet} disabled={isConversationLoading}>
+                Allow for this session and continue
+              </button>
+              <button className="tool-action-btn" onClick={continueWithoutInternet} disabled={isConversationLoading}>
+                Continue without web
+              </button>
+            </div>
+          </div>
+        )}
+
         <div ref={messagesEndRef} />
       </div>
 
@@ -426,6 +847,44 @@ export default function ConversationPanel({
               {c.title} ({c.file_count} files)
             </button>
           ))}
+          {DEMO_CASES.map((demo) => (
+            <button
+              key={demo.id}
+              type="button"
+              className="preset-chip"
+              onClick={() => handleLoadDemo(demo)}
+              title={demo.requiresInternet
+                ? 'Loads a research prompt and requests permission before searching'
+                : 'Loads an example prompt into Dynamic mode'}
+            >
+              {demo.label}
+            </button>
+          ))}
+          {internetApproved && (
+            <button
+              className="preset-chip"
+              onClick={() => {
+                window.sessionStorage.removeItem('denni-internet-approved');
+                setInternetApproved(false);
+              }}
+            >
+              Web access approved · Revoke
+            </button>
+          )}
+          {messages.length > 0 && (
+            <button
+              className="preset-chip"
+              onClick={() => {
+                if (window.confirm('Clear saved conversation history from this browser?')) {
+                  onClearHistory?.();
+                  setPendingResearch(null);
+                  setResumeContext(null);
+                }
+              }}
+            >
+              Clear history
+            </button>
+          )}
         </div>
 
         <div className="chat-input-card">
@@ -452,7 +911,7 @@ export default function ConversationPanel({
           <div className="input-main-row">
             <textarea
               className="chat-textarea"
-              placeholder="Tell me what you want to change or ask a question..."
+              placeholder={canAmendActiveRun ? 'Add or change a requirement for this run...' : 'Tell me what you want to change or ask a question...'}
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={(e) => {
@@ -512,19 +971,19 @@ export default function ConversationPanel({
               className="send-btn" 
               onClick={handleSubmit}
               disabled={
-                isWorkflowLoading ||
-                isConversationLoading ||
-                (!inputText.trim() && attachments.length === 0)
+                (!canAmendActiveRun && (isWorkflowLoading || isConversationLoading)) ||
+                isAmendingRun ||
+                (canAmendActiveRun ? !inputText.trim() : (!inputText.trim() && attachments.length === 0))
               }
             >
-              {isWorkflowLoading || isConversationLoading ? (
+              {isAmendingRun ? (
                 <>
                   <div className="status-dot spinning" />
-                  <span>{isConversationLoading ? 'Thinking...' : 'Orchestrating...'}</span>
+                  <span>Queuing...</span>
                 </>
               ) : (
                 <>
-                  <span>Send</span>
+                  <span>{canAmendActiveRun ? 'Update Team' : (isWorkflowLoading || isConversationLoading ? (isConversationLoading ? 'Thinking...' : 'Orchestrating...') : 'Send')}</span>
                   <Send size={14} />
                 </>
               )}

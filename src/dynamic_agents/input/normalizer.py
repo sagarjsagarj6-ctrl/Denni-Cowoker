@@ -8,7 +8,6 @@ import json
 import mimetypes
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from dynamic_agents.config.settings import Settings
 from dynamic_agents.core.errors import InputSecurityError
@@ -45,6 +44,39 @@ class InputNormalizer:
         evidence: list[EvidenceItem] = []
         for input_file in envelope.files:
             evidence.append(self._normalize_file(Path(input_file.path), input_file.display_name))
+        web_research = envelope.metadata.get("web_research")
+        if isinstance(web_research, dict):
+            answer = web_research.get("answer")
+            sources = web_research.get("sources", [])
+            if isinstance(answer, str) and answer.strip() and isinstance(sources, list):
+                source_lines = [
+                    f"- {source.get('title', 'Source')}: {source.get('url', '')}"
+                    for source in sources
+                    if isinstance(source, dict)
+                    and isinstance(source.get("url"), str)
+                    and source["url"].startswith("https://")
+                ]
+                research_text = answer.strip()
+                if source_lines:
+                    research_text += "\n\nSources:\n" + "\n".join(source_lines)
+                evidence.append(
+                    EvidenceItem(
+                        evidence_id=(
+                            "ev_web_"
+                            + hashlib.sha256(research_text.encode("utf-8")).hexdigest()[:24]
+                        ),
+                        source_name="Google Search grounded research",
+                        mime_type="text/plain",
+                        checksum_sha256=hashlib.sha256(
+                            research_text.encode("utf-8")
+                        ).hexdigest(),
+                        source_location="Google Search",
+                        extracted_text=research_text[:100_000],
+                        metadata={"sources": source_lines},
+                        reference="Google Search",
+                        trusted=False,
+                    )
+                )
         return NormalizedInput(
             request_id=envelope.request_id,
             text=envelope.text.strip(),
@@ -67,8 +99,11 @@ class InputNormalizer:
         checksum = hashlib.sha256(raw).hexdigest()
         mime = mimetypes.guess_type(resolved.name)[0] or "application/octet-stream"
         extracted_text, metadata, kind = self._extract(resolved, raw, mime)
+        evidence_id = hashlib.sha256(
+            f"{checksum}:{display_name or resolved.name}".encode()
+        ).hexdigest()[:24]
         return EvidenceItem(
-            evidence_id=f"ev_{uuid4().hex[:12]}",
+            evidence_id=f"ev_file_{evidence_id}",
             source_name=display_name or resolved.name,
             mime_type=mime,
             checksum_sha256=checksum,

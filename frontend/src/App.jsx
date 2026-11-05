@@ -5,30 +5,158 @@ import AgentsRegisterPanel from './components/AgentsRegisterPanel';
 import SetupPanel from './components/SetupPanel';
 import DocumentPanel from './components/DocumentPanel';
 import WorkflowVisualizer from './components/WorkflowVisualizer';
-import { api } from './api/client';
+import { api, COMPANY_SCOPE_ID } from './api/client';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'agents' | 'setup' | 'documents'
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isWorkflowOpen, setIsWorkflowOpen] = useState(false);
+  const [workspaceMode, setWorkspaceMode] = useState('chat');
+  const [companyId, setCompanyId] = useState(COMPANY_SCOPE_ID);
   const [activeRun, setActiveRun] = useState(null);
-  const [messages, setMessages] = useState([]);
+  const [messages, setMessages] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem('denni-chat-history');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (error) {
+      console.warn('Failed to restore conversation history:', error);
+      return [];
+    }
+  });
   const [isWorkflowLoading, setIsWorkflowLoading] = useState(false);
-  const [currentStep, setCurrentStep] = useState(1);
-  const [currentInputText, setCurrentInputText] = useState('');
+  const [runProgress, setRunProgress] = useState(null);
+  const [eventFeed, setEventFeed] = useState({ runId: null, events: [], status: 'idle' });
+  const [runHistory, setRunHistory] = useState([]);
+  const [isRunHistoryLoading, setIsRunHistoryLoading] = useState(false);
+  const [runHistoryError, setRunHistoryError] = useState('');
   const [currentAttachedFiles, setCurrentAttachedFiles] = useState([]);
   const [serverHealth, setServerHealth] = useState(false);
   const [hasApiKey, setHasApiKey] = useState(false);
   const [availableCases, setAvailableCases] = useState([]);
-  const workflowTimers = useRef([]);
+  const eventRunStatus = runProgress?.status || activeRun?.run?.status;
+  const eventRunId = runProgress?.run_id || activeRun?.run?.run_id;
+  const eventRunIsActive = ['accepted', 'planning', 'executing', 'verifying', 'paused']
+    .includes(eventRunStatus);
+  const runEvents = eventFeed.runId === eventRunId ? eventFeed.events : [];
+  const eventFeedStatus = eventFeed.runId === eventRunId
+    ? eventFeed.status
+    : eventRunId ? 'connecting' : 'idle';
+  const eventRunStatusRef = useRef(eventRunStatus);
 
-  const clearWorkflowTimers = () => {
-    workflowTimers.current.forEach((timer) => clearTimeout(timer));
-    workflowTimers.current = [];
-  };
+  useEffect(() => {
+    eventRunStatusRef.current = eventRunStatus;
+  }, [eventRunStatus]);
 
-  useEffect(() => () => clearWorkflowTimers(), []);
+  useEffect(() => {
+    const runId = eventRunId;
+    if (!runId) return undefined;
+
+    let cursor = 0;
+    let fallbackTimer;
+    let pollTimer;
+    let stopped = false;
+    let fallbackActive = false;
+    let eventSource;
+
+    const appendEvents = (newEvents, status = 'live') => {
+      setEventFeed((previous) => {
+        const bySequence = new Map((previous.runId === runId ? previous.events : []).map((event) => [event.sequence, event]));
+        newEvents.forEach((event) => bySequence.set(event.sequence, event));
+        const events = [...bySequence.values()].sort((left, right) => left.sequence - right.sequence).slice(-500);
+        return { runId, events, status };
+      });
+    };
+
+    const pollFallback = async () => {
+      if (stopped || !fallbackActive) return;
+      try {
+        let hasMore = false;
+        do {
+          const page = await api.getRunEvents(runId, { after: cursor, limit: 100 });
+          if (stopped || !fallbackActive) return;
+          const newEvents = page.events || [];
+          const nextCursor = Number(page.next_cursor ?? cursor);
+          hasMore = Boolean(page.has_more) && nextCursor > cursor;
+          cursor = nextCursor;
+          appendEvents(newEvents, 'polling');
+        } while (hasMore && !stopped && fallbackActive);
+
+        const terminal = ['completed', 'failed', 'cancelled'].includes(eventRunStatusRef.current);
+        if (terminal) {
+          fallbackActive = false;
+          eventSource?.close();
+          appendEvents([], 'complete');
+        } else if (!stopped && fallbackActive) {
+          pollTimer = window.setTimeout(pollFallback, 1000);
+        }
+      } catch {
+        if (!stopped && fallbackActive) {
+          appendEvents([], 'disconnected');
+          pollTimer = window.setTimeout(pollFallback, 2500);
+        }
+      }
+    };
+
+    if (typeof EventSource !== 'undefined') {
+      eventSource = api.openRunEventStream(runId, cursor);
+      eventSource.onopen = () => {
+        window.clearTimeout(fallbackTimer);
+        window.clearTimeout(pollTimer);
+        fallbackActive = false;
+        appendEvents([], 'live');
+      };
+      eventSource.addEventListener('run-event', (message) => {
+        try {
+          const event = JSON.parse(message.data);
+          cursor = Math.max(cursor, Number(event.sequence) || 0);
+          appendEvents([event], 'live');
+        } catch {
+          // Ignore malformed stream frames and keep the cursor at the last valid event.
+        }
+      });
+      eventSource.addEventListener('stream-end', () => {
+        window.clearTimeout(fallbackTimer);
+        window.clearTimeout(pollTimer);
+        fallbackActive = false;
+        eventSource.close();
+        appendEvents([], 'complete');
+      });
+      eventSource.onerror = () => {
+        if (stopped) return;
+        appendEvents([], 'disconnected');
+        window.clearTimeout(fallbackTimer);
+        fallbackTimer = window.setTimeout(() => {
+          if (!stopped && eventSource?.readyState !== EventSource.OPEN) {
+            fallbackActive = true;
+            void pollFallback();
+          }
+        }, 1500);
+      };
+    } else {
+      fallbackActive = true;
+      void pollFallback();
+    }
+
+    return () => {
+      stopped = true;
+      fallbackActive = false;
+      window.clearTimeout(fallbackTimer);
+      window.clearTimeout(pollTimer);
+      eventSource?.close();
+    };
+  }, [eventRunId, eventRunIsActive]);
+  useEffect(() => {
+    const history = messages
+      .filter((message) => ['user', 'assistant'].includes(message.sender) && message.text)
+      .map(({ id, sender, text, timestamp }) => ({ id, sender, text, timestamp }));
+    try {
+      window.localStorage.setItem('denni-chat-history', JSON.stringify(history));
+    } catch (error) {
+      console.warn('Failed to save conversation history:', error);
+    }
+  }, [messages]);
 
   // Check health and initial configuration
   useEffect(() => {
@@ -44,11 +172,14 @@ export default function App() {
         setAvailableCases(casesData.cases || []);
 
         // Load recent runs if any
-        const runsData = await api.listRuns(5);
+        const runsData = await api.listRuns(20);
         if (runsData.runs?.length) {
+          setRunHistory(runsData.runs);
           const latest = runsData.runs[0];
-          // Pre-populate latest run
-          setActiveRun({ run: latest });
+          // Restore the latest run with its team and live progress details.
+          const latestDetails = await api.getRun(latest.run_id);
+          setActiveRun(latestDetails);
+          setRunProgress(latestDetails.run);
         }
       } catch (err) {
         console.warn('Initial setup check warning:', err);
@@ -57,34 +188,126 @@ export default function App() {
     init();
   }, []);
 
+  // Keep restored or detached runs current after a page refresh, including the
+  // state change that follows a cooperative pause or cancellation request.
+  useEffect(() => {
+    const runId = eventRunId;
+    const status = eventRunStatus;
+    const activeStatuses = ['accepted', 'planning', 'executing', 'verifying', 'paused'];
+    if (isWorkflowLoading || !runId || !activeStatuses.includes(status)) return undefined;
+
+    let stopped = false;
+    let timer;
+    const refresh = async () => {
+      try {
+        const details = await api.getRun(runId);
+        if (stopped) return;
+        setRunProgress(details.run);
+        setActiveRun((previous) => ({
+          ...previous,
+          run: details.run,
+          team: details.team || previous?.team,
+          snapshot: details.snapshot || previous?.snapshot,
+        }));
+        if (!activeStatuses.includes(details.run.status)) {
+          setIsWorkflowLoading(false);
+          return;
+        }
+      } catch (error) {
+        if (!stopped && error.status !== 404) {
+          console.warn('Could not refresh the active run:', error);
+        }
+      }
+      if (!stopped) timer = window.setTimeout(refresh, 1000);
+    };
+
+    timer = window.setTimeout(refresh, 500);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [eventRunId, eventRunStatus, isWorkflowLoading]);
+
   // When a run starts in ConversationPanel:
-  const handleRunStart = (text, files) => {
-    clearWorkflowTimers();
-    setCurrentInputText(text);
+  const handleRunStart = (text, files, runId) => {
+    setWorkspaceMode('dynamic');
     setCurrentAttachedFiles(files);
+    setActiveRun(null);
+    setRunProgress({ run_id: runId, status: 'accepted', progress: [] });
+    setRunHistory((previous) => [
+      { run_id: runId, status: 'accepted', started_at: new Date().toISOString() },
+      ...previous.filter((run) => run.run_id !== runId),
+    ].slice(0, 20));
     setIsWorkflowLoading(true);
-    setCurrentStep(1);
 
-    // Auto-adjust and display workflow panel on right with animation!
+    // Keep the live workflow visible while the backend processes the case.
     setIsWorkflowOpen(true);
+  };
 
-    // Step-by-step simulated pipeline progression
-    workflowTimers.current = [
-      setTimeout(() => setCurrentStep(2), 600),
-      setTimeout(() => setCurrentStep(3), 1400),
-      setTimeout(() => setCurrentStep(4), 2200),
-      setTimeout(() => setCurrentStep(5), 3200),
-      setTimeout(() => setCurrentStep(6), 4400),
-      setTimeout(() => setCurrentStep(7), 5400),
-    ];
+  const handleWorkspaceModeChange = (mode) => {
+    setWorkspaceMode(mode);
+    if (mode === 'dynamic') {
+      setIsWorkflowOpen(true);
+    } else if (!isWorkflowLoading) {
+      setIsWorkflowOpen(false);
+    }
+  };
+
+  const handleRunProgress = (current) => {
+    setRunProgress(current.run);
+    setActiveRun((previous) => ({
+      ...previous,
+      run: current.run,
+      team: current.team || previous?.team,
+      snapshot: current.snapshot || previous?.snapshot,
+    }));
   };
 
   // When run finishes
   const handleRunComplete = (runData) => {
-    clearWorkflowTimers();
     setIsWorkflowLoading(false);
-    setCurrentStep(7);
-    setActiveRun(runData);
+    if (runData) {
+      setActiveRun(runData);
+      setRunProgress(runData.run);
+      void api.listRuns(20).then((response) => {
+        setRunHistory(response.runs || []);
+      }).catch((error) => {
+        console.warn('Could not refresh execution history:', error);
+      });
+    }
+  };
+
+  const handleSelectRun = async (runId) => {
+    if (!runId || runId === (activeRun?.run?.run_id || runProgress?.run_id)) return;
+    setIsRunHistoryLoading(true);
+    setRunHistoryError('');
+    try {
+      const details = await api.getRun(runId);
+      setActiveRun(details);
+      setRunProgress(details.run);
+      setCurrentAttachedFiles([]);
+      setIsWorkflowLoading(['accepted', 'planning', 'executing', 'verifying', 'paused']
+        .includes(details.run.status));
+      setWorkspaceMode('dynamic');
+      setIsWorkflowOpen(true);
+    } catch (error) {
+      setRunHistoryError(`Could not load execution: ${error.message}`);
+    } finally {
+      setIsRunHistoryLoading(false);
+    }
+  };
+
+  const handleRunControl = async (action) => {
+    const runId = runProgress?.run_id || activeRun?.run?.run_id;
+    if (!runId) throw new Error('There is no active run to control.');
+    const response = action === 'pause'
+      ? await api.pauseRun(runId)
+      : action === 'resume'
+        ? await api.continueRun(runId)
+        : await api.cancelRun(runId);
+    const current = await api.getRun(runId);
+    handleRunProgress(current);
+    return response;
   };
 
   return (
@@ -142,12 +365,18 @@ export default function App() {
             <ConversationPanel
               messages={messages}
               setMessages={setMessages}
+              onClearHistory={() => setMessages([])}
               activeRun={activeRun}
+              runProgress={runProgress}
               setActiveRun={handleRunComplete}
               onRunStart={handleRunStart}
+              onProgressUpdate={handleRunProgress}
               isWorkflowLoading={isWorkflowLoading}
               availableCases={availableCases}
               onOpenWorkflow={() => setIsWorkflowOpen(true)}
+              workspaceMode={workspaceMode}
+              onWorkspaceModeChange={handleWorkspaceModeChange}
+              companyId={companyId}
             />
           )}
 
@@ -161,7 +390,9 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'documents' && <DocumentPanel />}
+          {activeTab === 'documents' && (
+            <DocumentPanel companyId={companyId} onCompanyIdChange={setCompanyId} />
+          )}
         </div>
       </main>
 
@@ -170,10 +401,16 @@ export default function App() {
         isOpen={isWorkflowOpen}
         onClose={() => setIsWorkflowOpen(false)}
         activeRun={activeRun}
+        runProgress={runProgress}
+        runEvents={runEvents}
+        eventFeedStatus={eventFeedStatus}
         isWorkflowLoading={isWorkflowLoading}
-        currentStep={currentStep}
-        inputText={currentInputText}
         attachedFiles={currentAttachedFiles}
+        onRunControl={handleRunControl}
+        runHistory={runHistory}
+        isRunHistoryLoading={isRunHistoryLoading}
+        runHistoryError={runHistoryError}
+        onSelectRun={handleSelectRun}
       />
     </div>
   );
