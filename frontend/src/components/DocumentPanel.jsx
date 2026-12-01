@@ -90,8 +90,15 @@ export default function DocumentPanel({
               Company Document Ingestion for RAG Agents
             </h2>
             <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
-              Upload internal company policies, engineering requirements, BOMs, and contracts for retrieval-augmented agent reasoning.
+              Upload policies, engineering requirements, bills of materials, or contracts. Use the fictional sample below to test document upload and retrieval.
             </p>
+            <a
+              href="/synthetic-company-documents.pdf"
+              download="synthetic-company-documents.pdf"
+              style={{ display: 'inline-block', marginTop: 8, fontSize: 12, color: 'var(--accent-primary)' }}
+            >
+              Download fictional sample PDF
+            </a>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -166,7 +173,7 @@ export default function DocumentPanel({
           <form onSubmit={handleSearchKnowledge} style={{ display: 'flex', gap: 8 }}>
             <input
               type="text"
-              placeholder="Search company knowledge (e.g. thermal runaway 105C, BOM piece price, supplier lead time)..."
+              placeholder="Try: sensor cutoff temperature, SNS-440 lead time, or release approval"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="form-input"

@@ -20,7 +20,7 @@ export default function SetupPanel({ onConfigUpdated }) {
   const [baseUrl, setBaseUrl] = useState('https://openrouter.ai/api/v1');
   const [googleApiKey, setGoogleApiKey] = useState('');
   const [maskedGoogleKey, setMaskedGoogleKey] = useState('');
-  const [geminiModel, setGeminiModel] = useState('gemini-flash-lite-latest');
+  const [geminiModel, setGeminiModel] = useState('gemini-3.5-flash-lite');
 
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);

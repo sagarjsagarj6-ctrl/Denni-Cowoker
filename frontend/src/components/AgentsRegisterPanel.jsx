@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock3,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../api/client';
 
@@ -21,6 +22,9 @@ export default function AgentsRegisterPanel() {
   const [expandedAgentId, setExpandedAgentId] = useState(null);
   const [historyByAgent, setHistoryByAgent] = useState({});
   const [historyLoadingId, setHistoryLoadingId] = useState(null);
+  const [isClearing, setIsClearing] = useState(false);
+  const [registryError, setRegistryError] = useState('');
+  const [registryNotice, setRegistryNotice] = useState('');
 
   useEffect(() => {
     async function loadAgents() {
@@ -55,6 +59,31 @@ export default function AgentsRegisterPanel() {
     }
   }
 
+  async function clearRegistry() {
+    const confirmed = window.confirm(
+      'Clear all registered agent definitions and their execution/performance history? This will not delete runs, documents, or settings.',
+    );
+    if (!confirmed) return;
+
+    setIsClearing(true);
+    setRegistryError('');
+    setRegistryNotice('');
+    try {
+      await api.clearAgentsRegistry();
+      setAgents([]);
+      setHistoryByAgent({});
+      setExpandedAgentId(null);
+      setFilterType('all');
+      setSearchQuery('');
+      setRegistryNotice('Agent registry cleared. Run a task to create fresh agents.');
+    } catch (err) {
+      console.error('Failed to clear agents registry:', err);
+      setRegistryError(err.message || 'Failed to clear the agent registry.');
+    } finally {
+      setIsClearing(false);
+    }
+  }
+
   const filteredAgents = agents.filter((agent) => {
     const matchesFilter = filterType === 'all' || agent.type === filterType;
     const matchesSearch = 
@@ -79,6 +108,31 @@ export default function AgentsRegisterPanel() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <button
+              type="button"
+              onClick={clearRegistry}
+              disabled={loading || isClearing}
+              title="Clear registered agents and their execution history"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                height: 34,
+                padding: '0 10px',
+                border: '1px solid rgba(220,38,38,0.25)',
+                borderRadius: 7,
+                background: 'rgba(220,38,38,0.06)',
+                color: 'var(--accent-rose)',
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: loading || isClearing ? 'not-allowed' : 'pointer',
+                opacity: loading || isClearing ? 0.6 : 1,
+              }}
+            >
+              <Trash2 size={14} />
+              {isClearing ? 'Clearing…' : 'Clear registry'}
+            </button>
+
             {/* Search */}
             <div style={{ position: 'relative', width: '220px' }}>
               <Search size={14} style={{ position: 'absolute', left: 10, top: 11, color: 'var(--text-muted)' }} />
@@ -117,6 +171,22 @@ export default function AgentsRegisterPanel() {
             </div>
           </div>
         </div>
+
+        {(registryError || registryNotice) && (
+          <div
+            role={registryError ? 'alert' : 'status'}
+            style={{
+              padding: '9px 12px',
+              borderRadius: 8,
+              border: `1px solid ${registryError ? 'rgba(220,38,38,0.25)' : 'rgba(16,185,129,0.25)'}`,
+              background: registryError ? 'rgba(220,38,38,0.06)' : 'rgba(16,185,129,0.06)',
+              color: registryError ? 'var(--accent-rose)' : 'var(--accent-emerald)',
+              fontSize: 12,
+            }}
+          >
+            {registryError || registryNotice}
+          </div>
+        )}
 
         {/* Agents Grid */}
         {loading ? (

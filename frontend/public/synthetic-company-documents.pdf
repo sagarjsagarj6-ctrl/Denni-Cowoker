@@ -1,0 +1,242 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 9 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 1677 >>
+stream
+BT
+/F1 10 Tf
+50 750 Td
+14 TL
+(FICTIONAL SAMPLE COMPANY DOCUMENTS) Tj
+T*
+(Synthetic training data for testing the Denni Coworker document upload and RAG search.) Tj
+T*
+(All names, suppliers, records, measurements, and results in this file are invented.) Tj
+T*
+(Suggested Company Scope ID: Apex-Mobility) Tj
+T*
+() Tj
+T*
+(DOCUMENT 1 - ENGINEERING CHANGE REQUEST) Tj
+T*
+(Document ID: CHG-SYN-2026-014) Tj
+T*
+(Title: NovaCell battery pack temperature sensor validation) Tj
+T*
+(Status: Draft for review | Revision: 1 | Date: 2026-11-30) Tj
+T*
+(Owner: Synthetic Engineering Team) Tj
+T*
+() Tj
+T*
+(Purpose) Tj
+T*
+(Apex Mobility is evaluating a fictional change to the battery pack temperature) Tj
+T*
+(monitoring process. The proposed change lowers the warning threshold and adds) Tj
+T*
+(a verification step before a production release. This example is not real advice.) Tj
+T*
+() Tj
+T*
+(Current and proposed settings) Tj
+T*
+(Current warning threshold: 62 degrees C) Tj
+T*
+(Proposed warning threshold: 58 degrees C) Tj
+T*
+(Current controller derating threshold: 68 degrees C) Tj
+T*
+(Proposed controller derating threshold: 65 degrees C) Tj
+T*
+(Current pack shutdown threshold: 72 degrees C) Tj
+T*
+(Proposed pack shutdown threshold: 70 degrees C) Tj
+T*
+(Sensor accuracy requirement: plus or minus 1.5 degrees C) Tj
+T*
+() Tj
+T*
+(Test scope) Tj
+T*
+(Test 10 synthetic battery packs across ambient temperatures of 10, 25, and 40 C.) Tj
+T*
+(Record sensor readings at 5 C increments from 45 C through 75 C. Confirm that) Tj
+T*
+(warning, derating, and shutdown events are logged with a timestamp and pack ID.) Tj
+T*
+(Do not release the change until all acceptance checks on page 2 pass.) Tj
+T*
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 9 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 1843 >>
+stream
+BT
+/F1 10 Tf
+50 750 Td
+14 TL
+(DOCUMENT 2 - SYNTHETIC QUALITY AND RELEASE POLICY) Tj
+T*
+(Policy ID: QP-SYN-08 | Revision: 3 | Applies to: NovaCell pack changes) Tj
+T*
+() Tj
+T*
+(Acceptance criteria) Tj
+T*
+(1. Each sensor reading must remain within plus or minus 1.5 degrees C of the) Tj
+T*
+(   calibrated reference thermometer throughout the test range.) Tj
+T*
+(2. The warning event must be recorded at 58 degrees C, with an allowed tolerance) Tj
+T*
+(   of plus or minus 1 degree C, for every tested pack.) Tj
+T*
+(3. Derating must begin at 65 degrees C, with an allowed tolerance of plus or) Tj
+T*
+(   minus 1 degree C, for every tested pack.) Tj
+T*
+(4. Shutdown must begin at 70 degrees C, with an allowed tolerance of plus or) Tj
+T*
+(   minus 1 degree C, for every tested pack.) Tj
+T*
+(5. All 10 packs must pass. Any failed or missing result blocks release approval.) Tj
+T*
+(6. A second reviewer must verify the raw data and sign the release checklist.) Tj
+T*
+() Tj
+T*
+(Change control requirements) Tj
+T*
+(The change owner must record the reason, affected part numbers, test plan, test) Tj
+T*
+(results, rollback steps, and approver names. The manufacturing lead and quality) Tj
+T*
+(reviewer must approve before the change is released to production.) Tj
+T*
+() Tj
+T*
+(Rollback plan) Tj
+T*
+(If any pack fails an acceptance criterion, restore the previous warning threshold) Tj
+T*
+(of 62 C, derating threshold of 68 C, and shutdown threshold of 72 C. Label affected) Tj
+T*
+(test units and open a corrective-action record before retesting.) Tj
+T*
+() Tj
+T*
+(Synthetic approval record) Tj
+T*
+(Engineering reviewer: Alex Example \(fictional\) - pending) Tj
+T*
+(Quality reviewer: Jordan Sample \(fictional\) - pending) Tj
+T*
+(Manufacturing approver: Casey Demo \(fictional\) - pending) Tj
+T*
+(No real person has approved this sample document.) Tj
+T*
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 9 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 2056 >>
+stream
+BT
+/F1 10 Tf
+50 750 Td
+14 TL
+(DOCUMENT 3 - SAMPLE TEST DATA AND SUPPLIER RECORD) Tj
+T*
+(Test record: TEST-SYN-2026-044 | Related change: CHG-SYN-2026-014) Tj
+T*
+(All values below are fabricated for retrieval testing, not real measurements.) Tj
+T*
+() Tj
+T*
+(Pack ID | Warning event C | Derating event C | Shutdown event C | Result) Tj
+T*
+(NC-001  | 58.2             | 65.1              | 70.0              | PASS) Tj
+T*
+(NC-002  | 57.8             | 64.9              | 70.4              | PASS) Tj
+T*
+(NC-003  | 58.5             | 65.3              | 69.8              | PASS) Tj
+T*
+(NC-004  | 58.0             | 65.0              | 70.1              | PASS) Tj
+T*
+(NC-005  | 57.7             | 64.7              | 69.9              | PASS) Tj
+T*
+(NC-006  | 58.1             | 65.2              | 70.2              | PASS) Tj
+T*
+(NC-007  | 58.4             | 65.4              | 70.5              | PASS) Tj
+T*
+(NC-008  | 57.9             | 64.8              | 69.7              | PASS) Tj
+T*
+(NC-009  | 58.3             | 65.1              | 70.0              | PASS) Tj
+T*
+(NC-010  | 58.0             | 65.0              | 70.3              | PASS) Tj
+T*
+(Summary: 10 of 10 synthetic packs passed. Second-review signature is pending.) Tj
+T*
+() Tj
+T*
+(Fictional bill of materials \(BOM-SYN-2026-09\)) Tj
+T*
+(Part        | Description                     | Supplier     | Unit cost USD) Tj
+T*
+(SNS-440     | Temperature sensor, 10K NTC     | Northstar Demo | 3.40) Tj
+T*
+(CTRL-210    | Battery controller board        | Example Circuits | 18.75) Tj
+T*
+(CONN-018    | Sealed connector, 8 pin         | Sample Components | 2.10) Tj
+T*
+(HARN-033    | Sensor wiring harness, 300 mm   | Fictional Wire Co | 4.65) Tj
+T*
+() Tj
+T*
+(Supplier lead time: 21 calendar days for SNS-440, based on a made-up planning) Tj
+T*
+(record dated 2026-11-15. Reorder point: 250 units. None of these vendors or prices) Tj
+T*
+(are real. Use the sample to test questions about sensor thresholds, pass counts,) Tj
+T*
+(supplier lead time, part numbers, and release approvals.) Tj
+T*
+ET
+endstream
+endobj
+9 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000127 00000 n 
+0000000253 00000 n 
+0000001982 00000 n 
+0000002108 00000 n 
+0000004003 00000 n 
+0000004129 00000 n 
+0000006237 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+6307
+%%EOF

@@ -226,4 +226,6 @@ async def test_gemini_research_returns_grounded_answer_and_https_sources(monkeyp
         "sources": [{"title": "Example report", "url": "https://example.com/report"}],
     }
     assert captured["headers"]["x-goog-api-key"] == "test-key"
+    assert captured["headers"]["Api-Revision"] == "2026-05-20"
+    assert captured["body"]["model"] == "gemini-3.5-flash-lite"
     assert captured["body"]["tools"] == [{"type": "google_search"}]

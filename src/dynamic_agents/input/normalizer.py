@@ -65,15 +65,15 @@ class InputNormalizer:
                             "ev_web_"
                             + hashlib.sha256(research_text.encode("utf-8")).hexdigest()[:24]
                         ),
-                        source_name="Google Search grounded research",
+                        source_name="Web Search research",
                         mime_type="text/plain",
                         checksum_sha256=hashlib.sha256(
                             research_text.encode("utf-8")
                         ).hexdigest(),
-                        source_location="Google Search",
+                        source_location="Web Search",
                         extracted_text=research_text[:100_000],
                         metadata={"sources": source_lines},
-                        reference="Google Search",
+                        reference="Web Search",
                         trusted=False,
                     )
                 )

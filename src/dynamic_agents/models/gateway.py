@@ -128,7 +128,7 @@ DEFAULT_OPENROUTER_MODEL = "google/gemma-4-31b-it:free"
 FREE_ROUTER_MODEL = "openrouter/free"
 
 #: Default hosted Google Gemini model.
-DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 
 #: OpenRouter allows 20 free-model requests per minute. Pacing slightly below
@@ -728,6 +728,7 @@ class GeminiGateway(_HTTPGateway):
                     headers={
                         "Content-Type": "application/json",
                         "x-goog-api-key": self._api_key or "",
+                        "Api-Revision": "2026-05-20",
                     },
                     json=body,
                 )
@@ -791,7 +792,10 @@ class GeminiGateway(_HTTPGateway):
 
     @property
     def _model_for_grounding(self) -> str:
-        return self._configured_model.removeprefix("models/")
+        model = self._configured_model.removeprefix("models/")
+        if model == "gemini-flash-lite-latest":
+            return DEFAULT_GEMINI_MODEL
+        return model
 
 
 def make_gateway(

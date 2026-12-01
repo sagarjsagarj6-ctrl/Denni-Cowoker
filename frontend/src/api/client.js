@@ -194,6 +194,15 @@ export const api = {
     return handleResponse(res);
   },
 
+  async runWorkspaceAction({ action, file_path = null, text = '' }) {
+    const res = await fetch(`${API_BASE}/actions/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, file_path, text }),
+    });
+    return handleResponse(res);
+  },
+
   // Knowledge / RAG
   async uploadKnowledgeDoc(file, companyId = null) {
     const formData = new FormData();
@@ -236,6 +245,11 @@ export const api = {
   // Agents Registry
   async getAgentsRegistry() {
     const res = await fetch(`${API_BASE}/agents/registry`);
+    return handleResponse(res);
+  },
+
+  async clearAgentsRegistry() {
+    const res = await fetch(`${API_BASE}/agents/registry`, { method: 'DELETE' });
     return handleResponse(res);
   },
 

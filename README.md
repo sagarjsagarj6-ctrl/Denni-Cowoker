@@ -35,7 +35,7 @@ Install optional Python dependency groups when you need their integrations:
 uv sync --extra dev --extra web --extra documents
 ```
 
-The `documents` group adds PDF and DOCX parsers. The `production` group adds optional infrastructure integrations.
+The `web` group includes PDF parsing for the document-upload screen. The optional `documents` group adds DOCX parsing. The `production` group adds optional infrastructure integrations.
 
 Install the web interface dependencies in a second terminal:
 
@@ -43,6 +43,8 @@ Install the web interface dependencies in a second terminal:
 Set-Location frontend
 npm ci
 ```
+
+The Company Documents page includes a fictional PDF you can download and upload to try the knowledge search. After upload, try searching for `sensor cutoff temperature` or `supplier lead time`. The sample contains synthetic data only.
 
 ## Configure a model provider
 
@@ -66,12 +68,12 @@ Create an API key in [Google AI Studio](https://aistudio.google.com/app/apikey),
 ```dotenv
 MODEL_PROVIDER=gemini
 GOOGLE_API_KEY=your-key
-GOOGLE_MODEL=gemini-flash-lite-latest
+GOOGLE_MODEL=gemini-3.5-flash-lite
 ```
 
 The app uses Google's OpenAI-compatible Gemini endpoint. Gemini API quotas and pricing depend on the model and your account; check Google AI Studio before relying on a particular free quota.
 
-For requests needing current information, Denni asks before using Google Search. Approval applies to the current browser session; search results are shown with source links and included as untrusted research evidence for the multi-agent analysis. Conversation history is stored in this browser and can be removed with **Clear history**. Agents can prepare plans and drafts, but external actions still need your confirmation.
+For requests needing current information, Denni asks before using web search. With OpenRouter selected, the app uses the free DDGS metasearch library (Bing, with DuckDuckGo as a fallback; no separate search API key) and asks the configured model to summarize the returned snippets with citations. With Google Gemini selected, it uses Gemini's Google Search grounding. Search availability and free-model quotas are controlled by their providers; free access is not guaranteed. Approval applies to the current browser session; search results are shown with source links and included as untrusted research evidence for the multi-agent analysis. Conversation history is stored in this browser and can be removed with **Clear history**. The Agents Register includes **Clear registry**, which removes registered agent definitions and their execution/performance history without deleting runs, documents, or settings. Agents can prepare plans and drafts, but external actions still need your confirmation.
 
 The setup page tests the selected hosted-provider credentials. Without a valid API key, the app remains available for setup and health checks but cannot generate chat replies or run a review.
 

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from dynamic_agents.input.envelope import make_envelope
 from dynamic_agents.input.normalizer import InputNormalizer
 
@@ -9,6 +11,23 @@ def test_text_and_json_are_normalized(settings, tmp_path) -> None:
     assert normalized.text == "analyze"
     assert normalized.evidence[0].checksum_sha256
     assert '"risk": "thermal"' in normalized.evidence[0].extracted_text
+
+
+def test_synthetic_company_pdf_extracts_testable_evidence(settings) -> None:
+    sample = (
+        Path(__file__).resolve().parents[2]
+        / "frontend"
+        / "public"
+        / "synthetic-company-documents.pdf"
+    )
+    normalized = InputNormalizer(settings).normalize(
+        make_envelope("Test the sample document.", [str(sample)])
+    )
+
+    extracted_text = normalized.evidence[0].extracted_text
+    assert "70 degrees C" in extracted_text
+    assert "SNS-440" in extracted_text
+    assert "21 calendar days" in extracted_text
 
 
 def test_grounded_web_research_becomes_citable_evidence(settings) -> None:
@@ -25,7 +44,7 @@ def test_grounded_web_research_becomes_citable_evidence(settings) -> None:
     )
 
     assert len(normalized.evidence) == 1
-    assert normalized.evidence[0].source_name == "Google Search grounded research"
+    assert normalized.evidence[0].source_name == "Web Search research"
     assert "Market report: https://example.com/report" in normalized.evidence[0].extracted_text
     assert normalized.evidence[0].trusted is False
 

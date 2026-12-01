@@ -17,7 +17,7 @@ def test_gemini_requires_api_key() -> None:
 
 def test_gemini_uses_default_model() -> None:
     settings = Settings(model_provider="gemini", google_api_key="test-key", google_model=None)
-    assert settings.active_model == "gemini-flash-lite-latest"
+    assert settings.active_model == "gemini-3.5-flash-lite"
     assert settings.provider_error() is None
 
 

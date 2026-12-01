@@ -1,6 +1,7 @@
 import asyncio
 from pathlib import Path
 from threading import Timer
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -43,6 +44,17 @@ class ContextConversationGateway(ConversationGateway):
         return await super().generate_structured(
             prompt, profile=profile, output_type=output_type, system=system
         )
+
+
+class ResearchGateway(DeterministicGateway):
+    def __init__(self) -> None:
+        self.prompt = ""
+        self.profile = None
+
+    async def generate(self, prompt, *, profile, system=""):
+        self.prompt = prompt
+        self.profile = profile
+        return "The reported finding is current. [1]"
 
 
 class RateLimitedGateway(DeterministicGateway):
@@ -684,6 +696,46 @@ async def test_agent_registry_exposes_safe_performance_and_history(settings) -> 
 
 
 @pytest.mark.asyncio
+async def test_clearing_agent_registry_removes_definitions_and_performance_history(
+    settings,
+) -> None:
+    service = OrchestrationService(settings, gateway=DeterministicGateway())
+    planned = service.planner.plan(
+        NormalizedInput(request_id="req_registry_clear", text="Review supplier quality risks.")
+    )
+    registered = service.agent_registry.get_or_register(planned.agents[0])
+    service.repository.save_agent_execution(
+        AgentExecutionRecord(
+            execution_id="exec_registry_clear",
+            run_id="run_registry_clear",
+            task_id="task_registry_clear",
+            agent_id=registered.agent_id,
+            status="succeeded",
+            duration_ms=125,
+            model_calls=1,
+            capability_keys=["supplier quality review"],
+        )
+    )
+    app = create_app()
+    app.dependency_overrides[get_service] = lambda: service
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.delete("/v1/agents/registry")
+        registry_response = await client.get("/v1/agents/registry")
+        history_response = await client.get(
+            f"/v1/agents/registry/{registered.agent_id}/history"
+        )
+
+    assert response.status_code == 200
+    assert response.json() == {"deleted_agents": 1, "deleted_executions": 1}
+    assert registry_response.status_code == 200
+    assert registry_response.json() == {"agents": [], "count": 0}
+    assert history_response.status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_cancel_endpoint_rejects_terminal_run(settings) -> None:
     service = OrchestrationService(settings, gateway=DeterministicGateway())
     run, _token = await service.run(make_envelope("Review a supplier change."))
@@ -809,6 +861,84 @@ def test_web_research_uses_grounded_gemini_search(monkeypatch, settings) -> None
 
     assert response.status_code == 200
     assert response.json()["sources"][0]["url"] == "https://example.com"
+
+
+def test_web_research_uses_free_search_with_openrouter(monkeypatch, settings) -> None:
+    gateway = ResearchGateway()
+    monkeypatch.setattr(
+        api_module,
+        "search_web",
+        lambda task: [
+            {
+                "title": "Current source",
+                "url": "https://example.com/current",
+                "snippet": "The reported finding is current.",
+            }
+        ],
+    )
+    app = create_app()
+    app.dependency_overrides[settings_dependency] = lambda: settings
+    app.dependency_overrides[get_service] = lambda: SimpleNamespace(gateway=gateway)
+
+    response = TestClient(app).post(
+        "/v1/research",
+        json={"task": "Research the current finding.", "internet_consent": True},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "answer": "The reported finding is current. [1]",
+        "sources": [{"title": "Current source", "url": "https://example.com/current"}],
+    }
+    assert "Search snippet: The reported finding is current." in gateway.prompt
+    assert gateway.profile.provider == "openrouter"
+
+
+def test_gemini_search_quota_falls_back_to_search_snippets(monkeypatch, settings) -> None:
+    from dynamic_agents.models.gateway import GeminiGateway
+
+    async def quota_limited_research(self, task):
+        raise ModelProviderError("Gemini quota reached", status_code=429)
+
+    class QuotaLimitedSummaryGateway(ResearchGateway):
+        async def generate(self, prompt, *, profile, system=""):
+            raise ModelProviderError("Model quota reached", status_code=429)
+
+    monkeypatch.setattr(GeminiGateway, "research", quota_limited_research)
+    monkeypatch.setattr(
+        api_module,
+        "search_web",
+        lambda task: [
+            {
+                "title": "Synthetic source",
+                "url": "https://example.com/current",
+                "snippet": "A test source reports the current value.",
+            }
+        ],
+    )
+    gemini_settings = settings.model_copy(
+        update={
+            "model_provider": "gemini",
+            "google_api_key": "google-test-key",
+            "openrouter_api_key": None,
+        }
+    )
+    app = create_app()
+    app.dependency_overrides[settings_dependency] = lambda: gemini_settings
+    app.dependency_overrides[get_service] = lambda: SimpleNamespace(
+        gateway=QuotaLimitedSummaryGateway()
+    )
+
+    response = TestClient(app).post(
+        "/v1/research",
+        json={"task": "Research the current value.", "internet_consent": True},
+    )
+
+    assert response.status_code == 200
+    assert "Gemini's grounded-search quota was reached" in response.json()["answer"]
+    assert "showing unverified search snippets instead" in response.json()["answer"]
+    assert "[1] Synthetic source" in response.json()["answer"]
+    assert response.json()["sources"][0]["url"] == "https://example.com/current"
 
 
 def test_run_rejects_web_research_without_consent(settings) -> None:

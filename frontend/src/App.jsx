@@ -8,12 +8,38 @@ import WorkflowVisualizer from './components/WorkflowVisualizer';
 import { api, COMPANY_SCOPE_ID } from './api/client';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 
+const APP_TABS = new Set(['chat', 'agents', 'setup', 'documents']);
+
+function readStoredChoice(key, choices, fallback) {
+  try {
+    const stored = window.localStorage.getItem(key);
+    return choices.includes(stored) ? stored : fallback;
+  } catch (error) {
+    console.warn(`Failed to restore ${key}:`, error);
+    return fallback;
+  }
+}
+
+function readStoredCompanyId() {
+  try {
+    const stored = window.localStorage.getItem('denni-company-id');
+    return stored !== null && stored.length <= 160 ? stored : COMPANY_SCOPE_ID;
+  } catch (error) {
+    console.warn('Failed to restore company scope:', error);
+    return COMPANY_SCOPE_ID;
+  }
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'agents' | 'setup' | 'documents'
+  const [activeTab, setActiveTab] = useState(() => (
+    readStoredChoice('denni-active-tab', [...APP_TABS], 'chat')
+  ));
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isWorkflowOpen, setIsWorkflowOpen] = useState(false);
-  const [workspaceMode, setWorkspaceMode] = useState('chat');
-  const [companyId, setCompanyId] = useState(COMPANY_SCOPE_ID);
+  const [workspaceMode, setWorkspaceMode] = useState(() => (
+    readStoredChoice('denni-workspace-mode', ['chat', 'dynamic'], 'chat')
+  ));
+  const [companyId, setCompanyId] = useState(readStoredCompanyId);
   const [activeRun, setActiveRun] = useState(null);
   const [messages, setMessages] = useState(() => {
     try {
@@ -157,6 +183,16 @@ export default function App() {
       console.warn('Failed to save conversation history:', error);
     }
   }, [messages]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('denni-active-tab', activeTab);
+      window.localStorage.setItem('denni-workspace-mode', workspaceMode);
+      window.localStorage.setItem('denni-company-id', companyId);
+    } catch (error) {
+      console.warn('Failed to save workspace preferences:', error);
+    }
+  }, [activeTab, companyId, workspaceMode]);
 
   // Check health and initial configuration
   useEffect(() => {

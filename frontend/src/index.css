@@ -895,6 +895,32 @@ html, body {
   color: var(--text-primary);
 }
 
+.preset-chip.active {
+  background: rgba(20, 125, 146, 0.12);
+  border-color: rgba(20, 125, 146, 0.45);
+  color: var(--accent-primary);
+}
+
+.artifact-download-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  padding: 8px 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  color: var(--accent-primary);
+  background: var(--bg-card);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.artifact-download-link:hover {
+  border-color: var(--accent-primary);
+  background: rgba(20, 125, 146, 0.06);
+}
+
 /* ==========================================================================
    Chat Messages & Result Cards
    ========================================================================== */

@@ -13,6 +13,10 @@ import {
   MessageCircle,
   Workflow,
   BookOpen,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  ListTodo,
 } from 'lucide-react';
 import { api, COMPANY_SCOPE_ID } from '../api/client';
 
@@ -64,6 +68,7 @@ export default function ConversationPanel({
   );
   const [researchApprovalRequired, setResearchApprovalRequired] = useState(false);
   const [demoTaskReady, setDemoTaskReady] = useState(false);
+  const [selectedAction, setSelectedAction] = useState(null);
   const fileInputRef = useRef(null);
   const imageInputRef = useRef(null);
   const messagesEndRef = useRef(null);
@@ -341,8 +346,15 @@ export default function ConversationPanel({
       pendingResearch
     ) return;
 
-    const userText = inputText.trim() || 'Analyze attached evidence and provide cross-functional recommendation.';
+    const userText = inputText.trim() || (
+      selectedAction === 'csv_workbook'
+        ? 'Build an Excel summary from the attached CSV.'
+        : selectedAction === 'extract_text'
+          ? 'Extract readable text from the attached document.'
+          : 'Analyze attached evidence and provide cross-functional recommendation.'
+    );
     const filePaths = attachments.map((a) => a.path);
+    const requestedAction = selectedAction;
 
     const userMsg = {
       id: `usr_${Date.now()}`,
@@ -355,8 +367,29 @@ export default function ConversationPanel({
     setMessages((prev) => [...prev, userMsg]);
     setInputText('');
     setAttachments([]);
+    setSelectedAction(null);
 
     try {
+      if (requestedAction) {
+        setIsConversationLoading(true);
+        const artifact = await api.runWorkspaceAction({
+          action: requestedAction,
+          file_path: requestedAction === 'task_tracker' ? null : filePaths[0],
+          text: requestedAction === 'task_tracker' ? userText : '',
+        });
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `action_${Date.now()}`,
+            sender: 'assistant',
+            text: artifact.message,
+            artifact,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ]);
+        return;
+      }
+
       let taskText = userText;
       let internetRequired = false;
       const conversationContext = messages
@@ -631,6 +664,16 @@ export default function ConversationPanel({
               {msg.sender === 'assistant' && (
                 <div className="assistant-bubble-content">
                   <div>{msg.text}</div>
+                  {msg.artifact && (
+                    <a
+                      className="artifact-download-link"
+                      href={msg.artifact.download_url}
+                      download={msg.artifact.filename}
+                    >
+                      <Download size={15} />
+                      Download {msg.artifact.filename}
+                    </a>
+                  )}
                   {msg.sources?.length > 0 && (
                     <div style={{ marginTop: 10, fontSize: 12 }}>
                       <strong>Web sources</strong>
@@ -837,7 +880,32 @@ export default function ConversationPanel({
       <div className="chat-input-wrapper">
         {/* Preset pill bar */}
         <div className="case-presets-bar">
-          <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>Quick Cases:</span>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>Operations:</span>
+          <button
+            type="button"
+            className={`preset-chip ${selectedAction === 'csv_workbook' ? 'active' : ''}`}
+            onClick={() => setSelectedAction((current) => current === 'csv_workbook' ? null : 'csv_workbook')}
+            title="Attach a CSV, then create an Excel workbook with statistics and a chart"
+          >
+            <FileSpreadsheet size={13} /> CSV to Excel
+          </button>
+          <button
+            type="button"
+            className={`preset-chip ${selectedAction === 'extract_text' ? 'active' : ''}`}
+            onClick={() => setSelectedAction((current) => current === 'extract_text' ? null : 'extract_text')}
+            title="Attach a PDF, DOCX, or TXT file to extract its text"
+          >
+            <FileText size={13} /> Extract document text
+          </button>
+          <button
+            type="button"
+            className={`preset-chip ${selectedAction === 'task_tracker' ? 'active' : ''}`}
+            onClick={() => setSelectedAction((current) => current === 'task_tracker' ? null : 'task_tracker')}
+            title="Turn task notes into a downloadable CSV tracker"
+          >
+            <ListTodo size={13} /> Notes to task tracker
+          </button>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, marginLeft: 8 }}>Quick Cases:</span>
           {availableCases?.map((c) => (
             <button
               key={c.case_id}
@@ -911,7 +979,15 @@ export default function ConversationPanel({
           <div className="input-main-row">
             <textarea
               className="chat-textarea"
-              placeholder={canAmendActiveRun ? 'Add or change a requirement for this run...' : 'Tell me what you want to change or ask a question...'}
+              placeholder={canAmendActiveRun
+                ? 'Add or change a requirement for this run...'
+                : selectedAction === 'task_tracker'
+                  ? 'Paste task notes or a list of follow-up actions...'
+                  : selectedAction === 'csv_workbook'
+                    ? 'Attach a CSV, then send to build an Excel summary...'
+                    : selectedAction === 'extract_text'
+                      ? 'Attach a PDF, DOCX, or TXT file, then send to extract its text...'
+                      : 'Tell me what you want to change or ask a question...'}
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={(e) => {

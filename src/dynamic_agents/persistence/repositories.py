@@ -380,6 +380,18 @@ class Repository:
                 ).fetchall()
         return [RegisteredAgent.model_validate_json(row["payload"]) for row in rows]
 
+    def clear_agent_registry(self) -> dict[str, int]:
+        """Remove registered definitions and their performance history."""
+        with self.database.connect() as connection:
+            history_count = connection.execute(
+                "DELETE FROM agent_execution_history"
+            ).rowcount
+            agent_count = connection.execute("DELETE FROM registered_agents").rowcount
+        return {
+            "deleted_agents": max(0, agent_count),
+            "deleted_executions": max(0, history_count),
+        }
+
     def update_registered_agent_state(
         self, agent_id: str, state: AgentLifecycleState
     ) -> RegisteredAgent | None:
@@ -699,4 +711,3 @@ class Repository:
                 "SELECT payload FROM runs ORDER BY created_at DESC LIMIT ?", (limit,)
             ).fetchall()
         return [RunRecord.model_validate_json(row["payload"]) for row in rows]
-

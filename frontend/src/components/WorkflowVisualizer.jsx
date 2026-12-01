@@ -43,7 +43,16 @@ export default function WorkflowVisualizer({
   runHistoryError = '',
   onSelectRun,
 }) {
-  const [activeTab, setActiveTab] = useState('workspace');
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem('denni-workflow-tab');
+      return ['workspace', 'pipeline', 'thinking', 'assignment', 'results', 'evaluation']
+        .includes(saved) ? saved : 'workspace';
+    } catch (error) {
+      console.warn('Failed to restore workflow panel tab:', error);
+      return 'workspace';
+    }
+  });
   const [isExpanded, setIsExpanded] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState(null);
   const [selectedTaskId, setSelectedTaskId] = useState(null);
@@ -52,6 +61,14 @@ export default function WorkflowVisualizer({
   const [metricClock, setMetricClock] = useState(() => Date.now());
   const [pendingRunControl, setPendingRunControl] = useState(null);
   const [runControlMessage, setRunControlMessage] = useState('');
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('denni-workflow-tab', activeTab);
+    } catch (error) {
+      console.warn('Failed to save workflow panel tab:', error);
+    }
+  }, [activeTab]);
 
   // Extract run details if present
   const run = activeRun?.run;
